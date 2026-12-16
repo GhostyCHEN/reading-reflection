@@ -1,0 +1,12 @@
+{
+  "name": "weread-reflection-web",
+  "version": "1.0.0",
+  "private": true,
+  "type": "module",
+  "scripts": {
+    "start": "node server.mjs"
+  },
+  "dependencies": {
+    "modern-screenshot": "^4.7.0"
+  }
+}

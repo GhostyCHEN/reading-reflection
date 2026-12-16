@@ -1,0 +1,1353 @@
+import { domToPng } from '/vendor/modern-screenshot.mjs';
+import { SEED_SESSIONS } from '/seed-session.js';
+
+const STORAGE_SESSIONS_KEY = 'weread_reflection_sessions_v1';
+const STORAGE_THEME_KEY = 'weread_reflection_theme';
+const STORAGE_SKIN_KEY = 'weread_reflection_card_skin';
+
+const state = {
+  config: {
+    hasWereadKey: false,
+    maskedWereadKey: '',
+    wereadApiKey: '',
+    llmMode: 'claude-cli',
+    llmBaseUrl: 'https://api.openai.com/v1',
+    llmModel: 'gpt-4o',
+    authorName: '掩卷札记',
+  },
+  finishedBooks: [],
+  activeBook: null,
+  activePrep: null,
+  sessions: loadStoredSessions(),
+  activeView: 'chat',
+  isChatBusy: false,
+  isSynthesizing: false,
+  isEditingEssay: false,
+  cardSkin: localStorage.getItem(STORAGE_SKIN_KEY) || 'weread',
+};
+
+function loadStoredSessions() {
+  try {
+    const raw = localStorage.getItem(STORAGE_SESSIONS_KEY);
+    const parsed = raw ? JSON.parse(raw) : {};
+    return { ...SEED_SESSIONS, ...parsed };
+  } catch {
+    return { ...SEED_SESSIONS };
+  }
+}
+
+function persistSessions() {
+  try {
+    localStorage.setItem(STORAGE_SESSIONS_KEY, JSON.stringify(state.sessions));
+  } catch {
+    // ignore storage quota errors
+  }
+}
+
+function getActiveSession() {
+  if (!state.activeBook) return null;
+  const bid = state.activeBook.bookId;
+  if (!state.sessions[bid]) {
+    state.sessions[bid] = {
+      messages: [],
+      quickAnchors: [],
+      readyToSynthesize: false,
+      reflection: null,
+    };
+  }
+  return state.sessions[bid];
+}
+
+const $ = (id) => document.getElementById(id);
+
+function showToast(msg) {
+  const container = $('toastContainer');
+  const el = document.createElement('div');
+  el.className = 'toast-item';
+  el.textContent = msg;
+  container.appendChild(el);
+  setTimeout(() => el.remove(), 2600);
+}
+
+function escapeHtml(str) {
+  return String(str || '')
+    .replace(/&/g, '&amp;')
+    .replace(/</g, '&lt;')
+    .replace(/>/g, '&gt;')
+    .replace(/"/g, '&quot;');
+}
+
+function renderMarkdownProse(md) {
+  if (!md || !md.trim()) {
+    return '<p class="muted">在「掩卷漫谈」后点击「生成读后感」，这里将呈现站在你第一人称视角的完整推书随笔。</p>';
+  }
+  return md
+    .trim()
+    .split(/\n{2,}/)
+    .map((block) => {
+      const trimmed = block.trim();
+      if (trimmed.startsWith('>')) {
+        const inner = trimmed
+          .split('\n')
+          .map((line) => line.replace(/^>\s?/, ''))
+          .join('<br/>');
+        return `<blockquote><p>${escapeHtml(inner).replace(/&lt;br\/&gt;/g, '<br/>')}</p></blockquote>`;
+      }
+      if (/^#{1,4}\s+/.test(trimmed)) {
+        return `<p><strong>${escapeHtml(trimmed.replace(/^#{1,4}\s+/, ''))}</strong></p>`;
+      }
+      return `<p>${escapeHtml(trimmed)
+        .replace(/\*\*(.+?)\*\*/g, '<strong>$1</strong>')
+        .replace(/\n/g, '<br/>')}</p>`;
+    })
+    .join('');
+}
+
+async function apiFetch(url, options = {}) {
+  const headers = {
+    'Content-Type': 'application/json',
+    ...(options.headers || {}),
+  };
+  if (state.config.wereadApiKey) {
+    headers['x-weread-key'] = state.config.wereadApiKey;
+  }
+  const resp = await fetch(url, { ...options, headers });
+  const data = await resp.json().catch(() => ({}));
+  if (!resp.ok) {
+    throw new Error(data.error || `请求失败 (${resp.status})`);
+  }
+  return data;
+}
+
+// View, Theme, and Card Skin Switchers
+function switchView(view) {
+  state.activeView = view;
+  document.querySelectorAll('.mode-tab').forEach((tab) => {
+    const active = tab.dataset.view === view;
+    tab.classList.toggle('active', active);
+    tab.setAttribute('aria-selected', String(active));
+  });
+  $('viewChat').classList.toggle('hidden', view !== 'chat');
+  $('viewMoments').classList.toggle('hidden', view !== 'moments');
+  $('viewEssay').classList.toggle('hidden', view !== 'essay');
+}
+
+function applyTheme(theme) {
+  document.documentElement.setAttribute('data-theme', theme);
+  localStorage.setItem(STORAGE_THEME_KEY, theme);
+  document.querySelectorAll('[data-set-theme]').forEach((btn) => {
+    btn.classList.toggle('active', btn.dataset.setTheme === theme);
+  });
+}
+
+const ALL_CARD_SKINS = [
+  'weread',
+  'spread',
+  'guji',
+  'poster',
+  'library',
+  'cinema',
+];
+
+function applyCardSkin(skin) {
+  const validSkin = ALL_CARD_SKINS.includes(skin) ? skin : 'weread';
+  state.cardSkin = validSkin;
+  localStorage.setItem(STORAGE_SKIN_KEY, validSkin);
+  document.querySelectorAll('[data-card-skin]').forEach((btn) => {
+    btn.classList.toggle('active', btn.dataset.cardSkin === validSkin);
+  });
+  renderShareCard();
+}
+
+function renderApiKeyStatus() {
+  const dot = $('apiStatusDot');
+  const txt = $('apiStatusText');
+  if (state.config.hasWereadKey) {
+    dot.classList.add('online');
+    txt.textContent = 'API Key';
+  } else {
+    dot.classList.remove('online');
+    txt.textContent = '配置 Key';
+  }
+}
+
+// Bookshelf Modal Rendering
+function renderShelfList() {
+  const listEl = $('shelfList');
+  const filter = ($('shelfFilterInput').value || '').trim().toLowerCase();
+  const books = state.finishedBooks.filter((b) => {
+    if (!filter) return true;
+    return (
+      b.title.toLowerCase().includes(filter) ||
+      (b.author || '').toLowerCase().includes(filter)
+    );
+  });
+
+  if (!state.config.hasWereadKey && books.length === 0) {
+    listEl.innerHTML = `<p class="muted" style="grid-column:1/-1;text-align:center;padding:24px;">尚未配置微信读书 API Key，可点击右上角「配置 Key」，或在上方输入书名回车开启共读。</p>`;
+    return;
+  }
+
+  if (books.length === 0) {
+    listEl.innerHTML = `<p class="muted" style="grid-column:1/-1;text-align:center;padding:24px;">书架中未找到匹配项，可点击右侧「搜书城」检索全网书籍。</p>`;
+    return;
+  }
+
+  listEl.innerHTML = books
+    .map((b) => {
+      const isActive = state.activeBook && state.activeBook.bookId === b.bookId;
+      const doneMark = state.sessions[b.bookId]?.reflection ? ' · 已成文' : '';
+      return `
+        <button type="button" class="shelf-card ${isActive ? 'active' : ''}" data-book-id="${escapeHtml(b.bookId)}" role="listitem">
+          <div class="shelf-card-cover">
+            ${
+              b.proxyCover
+                ? `<img src="${escapeHtml(b.proxyCover)}" alt="" loading="lazy" />`
+                : `<div class="mini-cover-fallback">${escapeHtml(b.title.slice(0, 2))}</div>`
+            }
+          </div>
+          <div class="shelf-card-body">
+            <p class="shelf-card-title">${escapeHtml(b.title)}</p>
+            <p class="shelf-card-sub">${escapeHtml(b.author)} · ${b.finishedDate ? `${escapeHtml(b.finishedDate)} 读完` : '已读完'}${doneMark}</p>
+          </div>
+        </button>`;
+    })
+    .join('');
+
+  listEl.querySelectorAll('.shelf-card').forEach((btn) => {
+    btn.addEventListener('click', () => {
+      const picked = state.finishedBooks.find((x) => x.bookId === btn.dataset.bookId);
+      if (picked) {
+        $('shelfModal').classList.add('hidden');
+        selectBook(picked);
+      }
+    });
+  });
+}
+
+async function loadShelf(autoSelectFirst = true) {
+  $('shelfCountBadge').textContent = '同步中…';
+  try {
+    const data = await apiFetch('/api/shelf');
+    state.finishedBooks = data.books || [];
+    $('shelfCountBadge').textContent = `共 ${data.finishedCount} 本已读完`;
+    renderShelfList();
+
+    if (autoSelectFirst && state.finishedBooks.length > 0 && !state.activeBook) {
+      await selectBook(state.finishedBooks[0]);
+    }
+  } catch (err) {
+    $('shelfCountBadge').textContent = '未连接';
+    renderShelfList();
+    showToast(err.message);
+  }
+}
+
+// Select Book & Silent Pre-Reading Research
+async function selectBook(bookMeta) {
+  state.activeBook = bookMeta;
+  state.activePrep = null;
+  renderShelfList();
+
+  $('stageBookTitle').textContent = bookMeta.title;
+  $('stageBookSub').textContent = [
+    bookMeta.author,
+    bookMeta.finishedDate ? `${bookMeta.finishedDate} 读完` : '最近读完',
+    '点击切换书籍',
+  ]
+    .filter(Boolean)
+    .join(' · ');
+
+  if (bookMeta.proxyCover) {
+    $('stageBookCover').src = bookMeta.proxyCover;
+    $('stageBookCover').classList.remove('hidden');
+    $('stageCoverFallback').classList.add('hidden');
+  } else {
+    $('stageBookCover').classList.add('hidden');
+    $('stageCoverFallback').textContent = bookMeta.title.slice(0, 2);
+    $('stageCoverFallback').classList.remove('hidden');
+  }
+
+  $('highlightsDrawer').classList.add('hidden');
+  $('restartChatBtn').classList.remove('hidden');
+  updateControlsAvailability();
+
+  const session = getActiveSession();
+  renderChatStream();
+  renderReflectionOutputs();
+
+  const needsOpening = session.messages.length === 0;
+  if (needsOpening) {
+    switchView('chat');
+    appendStatusPill('正在静默翻阅全书热门划线与争议点…');
+  }
+
+  try {
+    const prep = await apiFetch('/api/book-prep', {
+      method: 'POST',
+      body: JSON.stringify({
+        bookId: bookMeta.bookId,
+        title: bookMeta.title,
+        author: bookMeta.author,
+        cover: bookMeta.cover,
+        category: bookMeta.category,
+        finishedDate: bookMeta.finishedDate,
+      }),
+    });
+    if (!state.activeBook || state.activeBook.bookId !== bookMeta.bookId) return;
+    state.activePrep = prep;
+    renderBookHeaderPrep(prep);
+    renderReflectionOutputs();
+
+    if (needsOpening) {
+      await triggerCoReaderTurn();
+    }
+  } catch (err) {
+    removeStatusPill();
+    showToast(err.message);
+  }
+}
+
+function renderBookHeaderPrep(prep) {
+  const info = prep.info || {};
+  const prog = prep.progress || {};
+  const parts = [info.author];
+  if (info.ratingPercent) parts.push(`推荐值 ${info.ratingPercent}`);
+  if (prog.finishDate) parts.push(`${prog.finishDate} 读完`);
+  $('stageBookSub').textContent = parts.filter(Boolean).join(' · ');
+
+  const popCount = (prep.popularHighlights || []).length;
+  const myCount = (prep.myHighlights || []).length + (prep.myThoughts || []).length;
+  if (popCount > 0 || myCount > 0) {
+    $('toggleHighlightsBtn').classList.remove('hidden');
+    $('highlightsChipLabel').textContent =
+      myCount > 0
+        ? `热门划线 (${popCount}) · 我的笔记 (${myCount})`
+        : `查看全书热门划线 (${popCount})`;
+    renderHighlightsList(prep);
+  } else {
+    $('toggleHighlightsBtn').classList.add('hidden');
+  }
+}
+
+function renderHighlightsList(prep) {
+  const items = [];
+  for (const t of prep.myThoughts || []) {
+    items.push({
+      meta: `我的想法${t.chapter ? ` · ${t.chapter}` : ''}`,
+      quote: t.abstract ? `“${t.abstract}” — ${t.content}` : t.content,
+      hook: `重读我记下的想法：“${t.content}”，我现在觉得`,
+    });
+  }
+  for (const m of prep.myHighlights || []) {
+    items.push({
+      meta: `我的划线${m.chapter ? ` · ${m.chapter}` : ''}`,
+      quote: m.text,
+      hook: `我当时专门划了这句：“${m.text.slice(0, 56)}”，触动我的是`,
+    });
+  }
+  for (const h of prep.popularHighlights || []) {
+    items.push({
+      meta: `${h.count} 人划线${h.chapter ? ` · ${h.chapter}` : ''}`,
+      quote: h.text,
+      hook: `看到好多人划“${h.text.slice(0, 54)}…”，我读到这儿的感觉是`,
+    });
+  }
+
+  const list = $('popularHighlightsList');
+  list.innerHTML = items
+    .map(
+      (it, idx) => `
+      <button type="button" class="hl-item" data-idx="${idx}">
+        <p class="hl-quote">${escapeHtml(it.quote)}</p>
+        <span class="hl-meta">${escapeHtml(it.meta)} · 点击作为话头</span>
+      </button>`
+    )
+    .join('');
+
+  list.querySelectorAll('.hl-item').forEach((btn) => {
+    btn.addEventListener('click', () => {
+      const it = items[Number(btn.dataset.idx)];
+      if (!it) return;
+      $('highlightsDrawer').classList.add('hidden');
+      const input = $('chatInput');
+      input.value = it.hook;
+      input.focus();
+    });
+  });
+}
+
+// Chat Stream
+function appendStatusPill(text) {
+  removeStatusPill();
+  const stream = $('chatStream');
+  const el = document.createElement('div');
+  el.id = 'liveStatusPill';
+  el.className = 'status-pill';
+  el.innerHTML = `<span class="pulse-dot"></span><span>${escapeHtml(text)}</span>`;
+  stream.appendChild(el);
+  stream.scrollTop = stream.scrollHeight;
+}
+
+function removeStatusPill() {
+  const el = $('liveStatusPill');
+  if (el) el.remove();
+}
+
+const BOOK_SPARK_SVG = `<svg viewBox="0 0 20 20" fill="none" aria-hidden="true">
+  <path d="M3.5 5.8C5.6 5.1 7.8 5.5 10 6.8V15.6C7.8 14.4 5.6 14.1 3.5 14.7V5.8Z" stroke="currentColor" stroke-width="1.5" stroke-linejoin="round"/>
+  <path d="M16.5 9.2V14.7C14.4 14.1 12.2 14.4 10 15.6V6.8C11.1 6.1 12.2 5.7 13.3 5.5" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"/>
+  <path d="M15.8 3.2L16.4 4.9L18.1 5.5L16.4 6.1L15.8 7.8L15.2 6.1L13.5 5.5L15.2 4.9L15.8 3.2Z" fill="currentColor"/>
+</svg>`;
+
+function renderChatStream() {
+  const stream = $('chatStream');
+  const session = getActiveSession();
+  if (!session || session.messages.length === 0) {
+    stream.innerHTML = '';
+    $('quickAnchorsBar').classList.add('hidden');
+    return;
+  }
+
+  stream.innerHTML = session.messages
+    .map((m) => {
+      const isUser = m.role === 'user';
+      if (isUser) {
+        return `
+          <div class="msg-row user">
+            <div class="msg-bubble">${escapeHtml(m.content)}</div>
+          </div>`;
+      }
+      return `
+        <div class="msg-row peer">
+          <div class="msg-avatar" aria-hidden="true">${BOOK_SPARK_SVG}</div>
+          <div class="msg-bubble">${escapeHtml(m.content)}</div>
+        </div>`;
+    })
+    .join('');
+
+  stream.scrollTop = stream.scrollHeight;
+  renderQuickAnchors(session.quickAnchors || []);
+  updateControlsAvailability();
+}
+
+function renderQuickAnchors(anchors) {
+  const bar = $('quickAnchorsBar');
+  const list = $('quickAnchorsList');
+  if (!anchors || anchors.length === 0 || state.isChatBusy) {
+    bar.classList.add('hidden');
+    return;
+  }
+  bar.classList.remove('hidden');
+  list.innerHTML = anchors
+    .map(
+      (a, idx) =>
+        `<button type="button" class="anchor-chip" data-idx="${idx}">${escapeHtml(a)}</button>`
+    )
+    .join('');
+
+  list.querySelectorAll('.anchor-chip').forEach((btn) => {
+    btn.addEventListener('click', () => {
+      const input = $('chatInput');
+      input.value = anchors[Number(btn.dataset.idx)];
+      input.focus();
+    });
+  });
+}
+
+function updateControlsAvailability() {
+  const hasBook = Boolean(state.activeBook);
+  const session = getActiveSession();
+  $('sendChatBtn').disabled = !hasBook || state.isChatBusy || state.isSynthesizing;
+  $('synthesizeBtn').disabled = !hasBook || state.isChatBusy || state.isSynthesizing;
+  $('synthesizeBtn').classList.toggle(
+    'highlight-ready',
+    Boolean(session?.readyToSynthesize && !session?.reflection)
+  );
+}
+
+async function fetchSse(url, payload, handlers = {}) {
+  const headers = {
+    'Content-Type': 'application/json',
+    Accept: 'text/event-stream',
+  };
+  if (state.config.wereadApiKey) {
+    headers['x-weread-key'] = state.config.wereadApiKey;
+  }
+  const resp = await fetch(url, {
+    method: 'POST',
+    headers,
+    body: JSON.stringify(payload),
+  });
+  if (!resp.ok || !resp.body) {
+    const errData = await resp.json().catch(() => ({}));
+    throw new Error(errData.error || `流式连接失败 (${resp.status})`);
+  }
+
+  const reader = resp.body.getReader();
+  const decoder = new TextDecoder('utf-8');
+  let buffer = '';
+
+  const processEventBlock = (block) => {
+    if (!block.trim()) return;
+    let eventName = 'message';
+    const dataLines = [];
+    for (const rawLine of block.split('\n')) {
+      if (rawLine.startsWith('event:')) {
+        eventName = rawLine.slice(6).trim();
+      } else if (rawLine.startsWith('data:')) {
+        dataLines.push(rawLine.slice(5).trim());
+      }
+    }
+    if (!dataLines.length) return;
+    let parsed = null;
+    try {
+      parsed = JSON.parse(dataLines.join('\n'));
+    } catch {
+      return;
+    }
+    if (eventName === 'error') {
+      throw new Error(parsed?.error || '流式生成中断');
+    }
+    handlers[eventName]?.(parsed);
+  };
+
+  while (true) {
+    const { done, value } = await reader.read();
+    if (done) break;
+    buffer += decoder.decode(value, { stream: true });
+    const parts = buffer.split('\n\n');
+    buffer = parts.pop() || '';
+    for (const part of parts) {
+      processEventBlock(part);
+    }
+  }
+  if (buffer.trim()) {
+    processEventBlock(buffer);
+  }
+}
+
+async function triggerCoReaderTurn() {
+  const session = getActiveSession();
+  if (!state.activeBook || !session) return;
+  state.isChatBusy = true;
+  updateControlsAvailability();
+  $('quickAnchorsBar').classList.add('hidden');
+  appendStatusPill(
+    session.messages.length === 0 ? '正在梳理第一个探讨切口…' : '正在顺着你的想法往深处推演…'
+  );
+
+  let liveBubble = null;
+  let streamedReply = '';
+  let completedPayload = null;
+
+  try {
+    const otherFinishedBooks = state.finishedBooks
+      .filter((b) => b.bookId !== state.activeBook.bookId)
+      .slice(0, 25)
+      .map((b) => ({ title: b.title, author: b.author, category: b.category }));
+
+    const streamContainer = $('chatStream');
+
+    await fetchSse(
+      '/api/chat-stream',
+      {
+        prep: state.activePrep || { info: state.activeBook },
+        messages: session.messages,
+        otherFinishedBooks,
+      },
+      {
+        delta: ({ text }) => {
+          if (!text) return;
+          if (!liveBubble) {
+            removeStatusPill();
+            const row = document.createElement('div');
+            row.className = 'msg-row peer';
+            row.innerHTML = `<div class="msg-avatar" aria-hidden="true">${BOOK_SPARK_SVG}</div><div class="msg-bubble is-streaming"></div>`;
+            streamContainer.appendChild(row);
+            liveBubble = row.querySelector('.msg-bubble');
+          }
+          streamedReply += text;
+          liveBubble.textContent = streamedReply;
+          streamContainer.scrollTop = streamContainer.scrollHeight;
+        },
+        done: (data) => {
+          completedPayload = data;
+        },
+      }
+    );
+
+    removeStatusPill();
+    const finalReply = (completedPayload?.reply || streamedReply).trim();
+    if (finalReply) {
+      session.messages.push({ role: 'assistant', content: finalReply });
+    }
+    session.quickAnchors = completedPayload?.quickAnchors || [];
+    if (completedPayload?.readyToSynthesize) session.readyToSynthesize = true;
+    persistSessions();
+    renderChatStream();
+  } catch (err) {
+    removeStatusPill();
+    if (liveBubble) liveBubble.classList.remove('is-streaming');
+    showToast(err.message);
+  } finally {
+    state.isChatBusy = false;
+    updateControlsAvailability();
+  }
+}
+
+async function handleSendUserMessage() {
+  const input = $('chatInput');
+  const text = input.value.trim();
+  if (!text || !state.activeBook || state.isChatBusy) return;
+  const session = getActiveSession();
+  session.messages.push({ role: 'user', content: text });
+  session.quickAnchors = [];
+  input.value = '';
+  persistSessions();
+  renderChatStream();
+  await triggerCoReaderTurn();
+}
+
+// SSE Streaming Synthesis of First-Person Reflection & Moments Share Card
+async function handleSynthesize() {
+  const session = getActiveSession();
+  if (!state.activeBook || !session || state.isSynthesizing) return;
+
+  state.isSynthesizing = true;
+  $('synthesizeBtnText').textContent = '流式成文中…';
+  updateControlsAvailability();
+
+  const customAuthor = normalizeAuthorSig(
+    session.reflection?.customAuthor || state.config.authorName
+  );
+  session.reflection = {
+    essayTitle: `正在提炼《${state.activeBook.title}》读后感…`,
+    essayMarkdown: '正在站在你的第一人称视角组织篇章…',
+    momentsTitle: '',
+    momentsCopy: '',
+    momentsQuote: state.activePrep?.popularHighlights?.[0]?.text || '',
+    recommendBadge: '强烈推荐',
+    targetReaders: '',
+    customAuthor,
+  };
+
+  switchView('essay');
+  const proseEl = $('essayRenderedView');
+  const articleScrollEl = proseEl.closest('.essay-article');
+  proseEl.classList.add('is-streaming');
+  renderReflectionOutputs();
+
+  try {
+    const otherFinishedBooks = state.finishedBooks
+      .filter((b) => b.bookId !== state.activeBook.bookId)
+      .slice(0, 25)
+      .map((b) => ({ title: b.title, author: b.author, category: b.category }));
+
+    let finalData = null;
+
+    await fetchSse(
+      '/api/generate-reflection-stream',
+      {
+        prep: state.activePrep || { info: state.activeBook },
+        messages: session.messages,
+        otherFinishedBooks,
+      },
+      {
+        snapshot: ({ reflection, activeSection }) => {
+          if (!reflection) return;
+          session.reflection = {
+            ...session.reflection,
+            ...reflection,
+            customAuthor,
+          };
+          renderReflectionOutputs();
+          if (
+            articleScrollEl &&
+            state.activeView === 'essay' &&
+            (activeSection === 'essayMarkdown' || activeSection === 'essayTitle')
+          ) {
+            articleScrollEl.scrollTop = articleScrollEl.scrollHeight;
+          }
+        },
+        done: (data) => {
+          finalData = data;
+        },
+      }
+    );
+
+    proseEl.classList.remove('is-streaming');
+    if (finalData) {
+      session.reflection = {
+        ...finalData,
+        customAuthor,
+      };
+    }
+    persistSessions();
+    renderShelfList();
+    renderReflectionOutputs();
+    showToast('深度长文与朋友圈卡片均已流式生成完毕！可切换「朋友圈卡」下载海报');
+  } catch (err) {
+    proseEl.classList.remove('is-streaming');
+    showToast(err.message);
+  } finally {
+    proseEl.classList.remove('is-streaming');
+    state.isSynthesizing = false;
+    $('synthesizeBtnText').textContent = '生成读后感';
+    updateControlsAvailability();
+  }
+}
+
+function normalizeAuthorSig(name) {
+  if (!name || name === '微信读书书友') return '掩卷札记';
+  return name;
+}
+
+function getShareCardViewModel() {
+  const book = state.activeBook;
+  const prepInfo = state.activePrep?.info || {};
+  const session = getActiveSession();
+  const ref = session?.reflection;
+
+  const rawTitle = (book?.title || '选择书籍').replace(/^[《]|[》]$/g, '');
+  const shortSlipTitle = rawTitle.split(/[：:—-]/)[0].trim() || rawTitle;
+  const coverUrl = prepInfo.proxyCover || book?.proxyCover || '';
+  const author = book?.author || '微信读书';
+  const dateLabel =
+    state.activePrep?.progress?.finishDate ||
+    book?.finishedDate ||
+    new Date().toISOString().slice(0, 10);
+  const authorSig = normalizeAuthorSig(ref?.customAuthor || state.config.authorName);
+  const badge = ref?.recommendBadge || '强烈推荐';
+
+  const headline = ref
+    ? ref.momentsTitle || ref.essayTitle || `读《${rawTitle}》`
+    : book
+      ? `读《${rawTitle}》的一点私人回响`
+      : '把堵在嘴边的阅读震动，变成值得分享的独家洞察';
+
+  const copyRaw = ref?.momentsCopy
+    ? String(ref.momentsCopy)
+    : book
+      ? '在「掩卷漫谈」中聊两三句读完最直观的感受，点击「生成读后感」即可自动写出你的第一人称短评（也可直接点击此处手写修改）。'
+      : '挑选一本最近刚读完的书，即可生成朋友圈推书海报。';
+
+  const copyHtml = copyRaw
+    .split(/\n+/)
+    .map((p) => p.trim())
+    .filter(Boolean)
+    .map((p) => `<p>${escapeHtml(p)}</p>`)
+    .join('');
+
+  const quote = (ref?.momentsQuote ?? state.activePrep?.popularHighlights?.[0]?.text ?? '').trim();
+  const showQuote = $('toggleQuoteCheck').checked && Boolean(quote);
+  const target = (ref?.targetReaders || '').trim();
+
+  return {
+    bookId: book?.bookId || '0000',
+    rawTitle,
+    shortSlipTitle,
+    bookTitle: `《${rawTitle}》`,
+    author,
+    coverUrl,
+    dateLabel,
+    authorSig,
+    badge,
+    headline,
+    copyRaw,
+    copyHtml,
+    quote,
+    showQuote,
+    target,
+  };
+}
+
+function renderCoverBox(vm, extraClass = '') {
+  const inner = vm.coverUrl
+    ? `<img src="${escapeHtml(vm.coverUrl)}" alt="" crossorigin="anonymous" />`
+    : `<div class="sc-cover-txt">${escapeHtml(vm.rawTitle.slice(0, 2))}</div>`;
+  return `<div class="sc-book-3d ${extraClass}">${inner}</div>`;
+}
+
+function renderShareCard() {
+  const card = $('momentsShareCard');
+  if (!card) return;
+  const vm = getShareCardViewModel();
+  $('editCardBadge').value = vm.badge;
+
+  const skin = ALL_CARD_SKINS.includes(state.cardSkin) ? state.cardSkin : 'weread';
+  card.className = `share-card-root tpl-${skin}`;
+
+  const chopChars = (vm.badge.length === 4 ? vm.badge : `私享${vm.badge}`).slice(0, 4).split('');
+
+  if (skin === 'spread') {
+    // ARCH 2: 杂志对开 (680px Wide 2-Column Asymmetric Spread)
+    card.innerHTML = `
+      <div class="sp-plinth">
+        ${renderCoverBox(vm, 'sp-cover')}
+        <h3 class="sp-book-title">${escapeHtml(vm.shortSlipTitle)}</h3>
+        <p class="sp-book-author">${escapeHtml(vm.author)} 著</p>
+        <span class="sp-seal">${escapeHtml(vm.badge)}</span>
+        <div class="sp-date">${escapeHtml(vm.dateLabel)} 读完</div>
+      </div>
+      <div class="sp-page">
+        <div>
+          <h4 class="sp-headline" contenteditable="true" spellcheck="false" data-edit-field="momentsTitle">${escapeHtml(vm.headline)}</h4>
+          <div class="sp-copy" contenteditable="true" spellcheck="false" data-edit-field="momentsCopy">${vm.copyHtml}</div>
+          ${
+            vm.showQuote
+              ? `<blockquote class="sp-quote" contenteditable="true" spellcheck="false" data-edit-field="momentsQuote">“${escapeHtml(vm.quote)}”</blockquote>`
+              : ''
+          }
+        </div>
+        <footer class="sp-colophon">
+          <span contenteditable="true" spellcheck="false" data-edit-field="targetReaders">${escapeHtml(vm.target || '私人深读札记')}</span>
+          <span contenteditable="true" spellcheck="false" data-edit-field="customAuthor">— ${escapeHtml(vm.authorSig)}</span>
+        </footer>
+      </div>`;
+  } else if (skin === 'guji') {
+    // ARCH 3: 古籍笺纸 (Song Woodblock Double-Border + Right Vertical Title Slip & 4-Char Red Chop)
+    card.innerHTML = `
+      <div class="gj-outer-frame">
+        <div class="gj-inner-frame">
+          <div class="gj-main">
+            <div>
+              <h4 class="gj-headline" contenteditable="true" spellcheck="false" data-edit-field="momentsTitle">${escapeHtml(vm.headline)}</h4>
+              <div class="gj-copy" contenteditable="true" spellcheck="false" data-edit-field="momentsCopy">${vm.copyHtml}</div>
+              ${
+                vm.showQuote
+                  ? `<blockquote class="gj-quote" contenteditable="true" spellcheck="false" data-edit-field="momentsQuote">${escapeHtml(vm.quote)}</blockquote>`
+                  : ''
+              }
+            </div>
+            <footer class="gj-foot">
+              <span contenteditable="true" spellcheck="false" data-edit-field="customAuthor">${escapeHtml(vm.authorSig)} 读毕谨识</span>
+              <span>${escapeHtml(vm.dateLabel)}</span>
+            </footer>
+          </div>
+          <aside class="gj-slip-col">
+            <div class="gj-title-slip">${escapeHtml(vm.shortSlipTitle)}</div>
+            <div class="gj-author-vert">${escapeHtml(vm.author)} 撰</div>
+            <div class="gj-red-chop" aria-label="${escapeHtml(vm.badge)}">
+              <span>${escapeHtml(chopChars[0] || '强')}</span>
+              <span>${escapeHtml(chopChars[1] || '烈')}</span>
+              <span>${escapeHtml(chopChars[2] || '推')}</span>
+              <span>${escapeHtml(chopChars[3] || '荐')}</span>
+            </div>
+          </aside>
+        </div>
+      </div>`;
+  } else if (skin === 'poster') {
+    // ARCH 4: 撞色海报 (Color-Blocked Dark Theater Top + Floating Horizon Cover Bridge)
+    card.innerHTML = `
+      <div class="po-hero">
+        <div class="po-big-mark" aria-hidden="true">“</div>
+        <h4 class="po-headline" contenteditable="true" spellcheck="false" data-edit-field="momentsTitle">${escapeHtml(vm.headline)}</h4>
+        ${
+          vm.showQuote
+            ? `<p class="po-quote" contenteditable="true" spellcheck="false" data-edit-field="momentsQuote">${escapeHtml(vm.quote)}</p>`
+            : ''
+        }
+      </div>
+      <div class="po-bridge">
+        ${renderCoverBox(vm, 'po-cover')}
+        <div class="po-book-meta">
+          <h3 class="po-book-title">${escapeHtml(vm.bookTitle)}</h3>
+          <p class="po-book-author">${escapeHtml(vm.author)} 著 · ${escapeHtml(vm.dateLabel)} 读完</p>
+        </div>
+        <span class="po-seal">${escapeHtml(vm.badge)}</span>
+      </div>
+      <div class="po-body">
+        <div class="po-copy" contenteditable="true" spellcheck="false" data-edit-field="momentsCopy">${vm.copyHtml}</div>
+        <footer class="po-foot">
+          <span contenteditable="true" spellcheck="false" data-edit-field="targetReaders">${escapeHtml(vm.target || '微信读书 · 深读私享')}</span>
+          <span contenteditable="true" spellcheck="false" data-edit-field="customAuthor">${escapeHtml(vm.authorSig)}</span>
+        </footer>
+      </div>`;
+  } else if (skin === 'library') {
+    // ARCH 5: 图书档案 (Vintage Library Catalog Grid Table + Angled Crimson Rubber Stamp)
+    card.innerHTML = `
+      <div class="lb-top-strip">
+        <span class="lb-code">ARCHIVE NO. WR-${escapeHtml(String(vm.bookId).slice(-6))}</span>
+        <span class="lb-stamp">★ ${escapeHtml(vm.badge)}</span>
+      </div>
+      <table class="lb-table">
+        <tr>
+          <td class="lb-key">书名</td>
+          <td class="lb-val">${escapeHtml(vm.bookTitle)}</td>
+          <td class="lb-key">著者</td>
+          <td class="lb-val">${escapeHtml(vm.author)}</td>
+        </tr>
+        <tr>
+          <td class="lb-key">阅毕日</td>
+          <td class="lb-val">${escapeHtml(vm.dateLabel)}</td>
+          <td class="lb-key">适读</td>
+          <td class="lb-val" contenteditable="true" spellcheck="false" data-edit-field="targetReaders">${escapeHtml(vm.target || '偏爱深度阅读的读者')}</td>
+        </tr>
+      </table>
+      <div class="lb-mid">
+        ${renderCoverBox(vm, 'lb-cover')}
+        <div class="lb-notes">
+          <h4 class="lb-headline" contenteditable="true" spellcheck="false" data-edit-field="momentsTitle">${escapeHtml(vm.headline)}</h4>
+          <div class="lb-copy" contenteditable="true" spellcheck="false" data-edit-field="momentsCopy">${vm.copyHtml}</div>
+        </div>
+      </div>
+      ${
+        vm.showQuote
+          ? `<blockquote class="lb-quote" contenteditable="true" spellcheck="false" data-edit-field="momentsQuote">摘录：“${escapeHtml(vm.quote)}”</blockquote>`
+          : ''
+      }
+      <footer class="lb-foot">
+        <span>READER: <strong contenteditable="true" spellcheck="false" data-edit-field="customAuthor">${escapeHtml(vm.authorSig)}</strong></span>
+        <span>WEREAD LIBRARY CARD</span>
+      </footer>`;
+  } else if (skin === 'cinema') {
+    // ARCH 6: 流光夜读 (Blurred Book-Cover Aura + Centered Cover Hero + Frosted Dark Sheet)
+    const auraStyle = vm.coverUrl
+      ? `style="background-image:url('${escapeHtml(vm.coverUrl)}')"`
+      : 'style="background:radial-gradient(circle at 50% 20%, #2B4C7E, #11141C)"';
+    card.innerHTML = `
+      <div class="cn-aura" ${auraStyle}></div>
+      <div class="cn-content">
+        <div class="cn-hero">
+          ${renderCoverBox(vm, 'cn-cover')}
+          <h3 class="cn-book-title">${escapeHtml(vm.bookTitle)}</h3>
+          <div class="cn-book-sub">
+            <span>${escapeHtml(vm.author)} 著</span>
+            <span class="cn-seal">${escapeHtml(vm.badge)}</span>
+          </div>
+        </div>
+        <div class="cn-glass">
+          <h4 class="cn-headline" contenteditable="true" spellcheck="false" data-edit-field="momentsTitle">${escapeHtml(vm.headline)}</h4>
+          <div class="cn-copy" contenteditable="true" spellcheck="false" data-edit-field="momentsCopy">${vm.copyHtml}</div>
+          ${
+            vm.showQuote
+              ? `<blockquote class="cn-quote" contenteditable="true" spellcheck="false" data-edit-field="momentsQuote">“${escapeHtml(vm.quote)}”</blockquote>`
+              : ''
+          }
+        </div>
+        <footer class="cn-foot">
+          <span contenteditable="true" spellcheck="false" data-edit-field="customAuthor">${escapeHtml(vm.authorSig)}</span>
+          <span>${escapeHtml(vm.dateLabel)} 夜读札记</span>
+        </footer>
+      </div>`;
+  } else {
+    // ARCH 1: 微信原生 (WeRead Classic Vertical White Card)
+    card.innerHTML = `
+      <div class="wr-head">
+        ${renderCoverBox(vm, 'wr-cover')}
+        <div style="min-width:0;flex:1;">
+          <h3 class="wr-title">${escapeHtml(vm.bookTitle)}</h3>
+          <p class="wr-author">${escapeHtml(vm.author)} 著</p>
+          <div class="wr-badges">
+            <span class="wr-tag">已读完</span>
+            <span class="wr-seal">${escapeHtml(vm.badge)}</span>
+          </div>
+        </div>
+      </div>
+      <h4 class="wr-headline" contenteditable="true" spellcheck="false" data-edit-field="momentsTitle">${escapeHtml(vm.headline)}</h4>
+      <div class="wr-copy" contenteditable="true" spellcheck="false" data-edit-field="momentsCopy">${vm.copyHtml}</div>
+      ${
+        vm.showQuote
+          ? `<blockquote class="wr-quote" contenteditable="true" spellcheck="false" data-edit-field="momentsQuote">“${escapeHtml(vm.quote)}”</blockquote>`
+          : ''
+      }
+      ${
+        vm.target
+          ? `<div class="wr-target"><strong>适读 · </strong><span contenteditable="true" spellcheck="false" data-edit-field="targetReaders">${escapeHtml(vm.target)}</span></div>`
+          : ''
+      }
+      <footer class="wr-foot">
+        <span><strong contenteditable="true" spellcheck="false" data-edit-field="customAuthor">${escapeHtml(vm.authorSig)}</strong> · ${escapeHtml(vm.dateLabel)} 读完</span>
+        <span>微信读书</span>
+      </footer>`;
+  }
+}
+
+// Render Moments Card & Full Essay
+function renderReflectionOutputs() {
+  const book = state.activeBook;
+  const session = getActiveSession();
+  const ref = session?.reflection;
+
+  renderShareCard();
+
+  if (ref) {
+    $('essayTitleView').textContent = ref.essayTitle || `读《${book?.title || ''}》`;
+    $('essayRenderedView').innerHTML = renderMarkdownProse(ref.essayMarkdown);
+    $('essayTitleInput').value = ref.essayTitle || '';
+    $('essayMarkdownInput').value = ref.essayMarkdown || '';
+  } else {
+    $('essayTitleView').textContent = book ? `《${book.title}》读后感` : '尚未生成深度长文';
+    $('essayRenderedView').innerHTML = renderMarkdownProse('');
+  }
+}
+
+// Persist Direct Inline Edits Across All 6 Card Architectures
+function bindDirectCardEditing() {
+  const card = $('momentsShareCard');
+  card.addEventListener(
+    'blur',
+    (e) => {
+      const el = e.target.closest('[data-edit-field]');
+      if (!el) return;
+      const field = el.dataset.editField;
+      const session = getActiveSession();
+      if (!session) return;
+      if (!session.reflection) session.reflection = {};
+      let val = el.innerText.trim();
+      if (field === 'momentsQuote') {
+        val = val.replace(/^摘录：/, '').replace(/^[“"]|[”"]$/g, '').trim();
+      }
+      if (field === 'customAuthor') {
+        val = val.replace(/^—\s*/, '').replace(/\s*读毕谨识$/, '').trim();
+      }
+      session.reflection[field] = val;
+      persistSessions();
+    },
+    true
+  );
+
+  $('editCardBadge').addEventListener('change', () => {
+    const val = $('editCardBadge').value;
+    const session = getActiveSession();
+    if (session) {
+      if (!session.reflection) session.reflection = {};
+      session.reflection.recommendBadge = val;
+      persistSessions();
+    }
+    renderShareCard();
+  });
+
+  $('toggleQuoteCheck').addEventListener('change', () => {
+    renderShareCard();
+  });
+}
+
+function getCurrentMomentsCopyText() {
+  const copyNode = $('momentsShareCard')?.querySelector('[data-edit-field="momentsCopy"]');
+  if (copyNode) return copyNode.innerText.trim();
+  return getActiveSession()?.reflection?.momentsCopy || '';
+}
+
+// 3x Retina PNG Screenshot Download
+async function handleDownloadMomentsPng() {
+  const card = $('momentsShareCard');
+  const btn = $('downloadCardBtn');
+  const prevHtml = btn.innerHTML;
+  btn.disabled = true;
+  btn.innerHTML = '<span>导出中…</span>';
+
+  try {
+    if (document.activeElement && card.contains(document.activeElement)) {
+      document.activeElement.blur();
+    }
+    if (document.fonts?.ready) await document.fonts.ready;
+    const imgs = Array.from(card.querySelectorAll('img'));
+    await Promise.all(imgs.map((img) => img.decode().catch(() => {})));
+
+    card.classList.add('is-exporting');
+    const bg = getComputedStyle(card).backgroundColor;
+    const dataUrl = await domToPng(card, {
+      scale: 3,
+      backgroundColor: bg,
+      style: { boxShadow: 'none', margin: '0' },
+    });
+    card.classList.remove('is-exporting');
+
+    const bookName = (state.activeBook?.title || '微信读书书评').replace(/[\\/:*?"<>|]/g, '');
+    const a = document.createElement('a');
+    a.href = dataUrl;
+    a.download = `微信读书书评-${bookName}-${state.cardSkin}.png`;
+    document.body.appendChild(a);
+    a.click();
+    a.remove();
+    showToast('已下载 3 倍超清朋友圈海报');
+  } catch (err) {
+    showToast(`导出失败：${err.message}`);
+  } finally {
+    card.classList.remove('is-exporting');
+    btn.disabled = false;
+    btn.innerHTML = prevHtml;
+  }
+}
+
+function bindEvents() {
+  // View tabs
+  document.querySelectorAll('.mode-tab').forEach((tab) => {
+    tab.addEventListener('click', () => switchView(tab.dataset.view));
+  });
+
+  // Theme & card skin
+  document.querySelectorAll('[data-set-theme]').forEach((btn) => {
+    btn.addEventListener('click', () => applyTheme(btn.dataset.setTheme));
+  });
+  document.querySelectorAll('[data-card-skin]').forEach((btn) => {
+    btn.addEventListener('click', () => applyCardSkin(btn.dataset.cardSkin));
+  });
+
+  // Bookshelf modal open/close
+  const openShelf = () => {
+    $('searchResultsBar').classList.add('hidden');
+    $('shelfModal').classList.remove('hidden');
+    $('shelfFilterInput').focus();
+  };
+  $('openShelfBtn').addEventListener('click', openShelf);
+  $('bookBarPickerBtn').addEventListener('click', openShelf);
+  $('closeShelfBtn').addEventListener('click', () => $('shelfModal').classList.add('hidden'));
+  $('shelfModal').addEventListener('click', (e) => {
+    if (e.target === $('shelfModal')) $('shelfModal').classList.add('hidden');
+  });
+
+  $('shelfFilterInput').addEventListener('input', renderShelfList);
+  $('refreshShelfBtn').addEventListener('click', () => loadShelf(false));
+
+  // Search bookstore inside shelf modal
+  $('customBookForm').addEventListener('submit', async (e) => {
+    e.preventDefault();
+    const kw = $('shelfFilterInput').value.trim();
+    if (!kw) return;
+    const box = $('searchResultsBar');
+    box.classList.remove('hidden');
+    box.innerHTML = `<span class="muted">正在微信读书书城搜索「${escapeHtml(kw)}」…</span>`;
+
+    try {
+      const data = await apiFetch('/api/search-book', {
+        method: 'POST',
+        body: JSON.stringify({ keyword: kw }),
+      });
+      const results = data.results || [];
+      if (results.length === 0) {
+        box.innerHTML = `<span class="muted">未找到相关书籍</span>`;
+        return;
+      }
+      box.innerHTML = results
+        .map(
+          (r, idx) => `
+          <button type="button" class="shelf-card" data-sidx="${idx}">
+            <div class="shelf-card-cover">
+              ${r.proxyCover ? `<img src="${escapeHtml(r.proxyCover)}" alt="" />` : ''}
+            </div>
+            <div class="shelf-card-body">
+              <p class="shelf-card-title">${escapeHtml(r.title)}</p>
+              <p class="shelf-card-sub">${escapeHtml(r.author || '')} · 点击选择共读</p>
+            </div>
+          </button>`
+        )
+        .join('');
+
+      box.querySelectorAll('.shelf-card').forEach((btn) => {
+        btn.addEventListener('click', () => {
+          const picked = results[Number(btn.dataset.sidx)];
+          if (!picked) return;
+          const entry = {
+            ...picked,
+            finishedDate: new Date().toISOString().slice(0, 10),
+          };
+          if (!state.finishedBooks.some((b) => b.bookId === entry.bookId)) {
+            state.finishedBooks.unshift(entry);
+          }
+          $('shelfFilterInput').value = '';
+          $('shelfModal').classList.add('hidden');
+          selectBook(entry);
+        });
+      });
+    } catch (err) {
+      box.innerHTML = `<span style="color:#DC2626;">${escapeHtml(err.message)}</span>`;
+    }
+  });
+
+  // Highlights & restart chat
+  $('toggleHighlightsBtn').addEventListener('click', () => {
+    $('highlightsDrawer').classList.toggle('hidden');
+  });
+  $('restartChatBtn').addEventListener('click', async () => {
+    if (!state.activeBook || state.isChatBusy) return;
+    const bid = state.activeBook.bookId;
+    state.sessions[bid] = {
+      messages: [],
+      quickAnchors: [],
+      readyToSynthesize: false,
+      reflection: state.sessions[bid]?.reflection || null,
+    };
+    persistSessions();
+    renderChatStream();
+    await triggerCoReaderTurn();
+  });
+
+  // Chat send & synthesize
+  $('sendChatBtn').addEventListener('click', handleSendUserMessage);
+  $('chatInput').addEventListener('keydown', (e) => {
+    if (e.key === 'Enter' && !e.shiftKey && !e.isComposing) {
+      e.preventDefault();
+      handleSendUserMessage();
+    }
+  });
+  $('synthesizeBtn').addEventListener('click', handleSynthesize);
+  $('repolishBtn').addEventListener('click', handleSynthesize);
+
+  // Essay edit, copy, export
+  $('toggleEssayEditBtn').addEventListener('click', () => {
+    state.isEditingEssay = !state.isEditingEssay;
+    $('essayRawEditorWrap').classList.toggle('hidden', !state.isEditingEssay);
+    $('essayTitleView').classList.toggle('hidden', state.isEditingEssay);
+    $('essayRenderedView').classList.toggle('hidden', state.isEditingEssay);
+    $('toggleEssayEditBtn').textContent = state.isEditingEssay ? '保存修改' : '编辑正文';
+
+    if (!state.isEditingEssay) {
+      const session = getActiveSession();
+      if (session) {
+        if (!session.reflection) session.reflection = {};
+        session.reflection.essayTitle = $('essayTitleInput').value.trim();
+        session.reflection.essayMarkdown = $('essayMarkdownInput').value;
+        persistSessions();
+        renderReflectionOutputs();
+      }
+    }
+  });
+
+  $('downloadCardBtn').addEventListener('click', handleDownloadMomentsPng);
+
+  $('copyMomentsTextBtn').addEventListener('click', async () => {
+    const text = getCurrentMomentsCopyText();
+    if (!text) return;
+    await navigator.clipboard.writeText(text);
+    showToast('已复制朋友圈短评文字');
+  });
+
+  $('copyEssayBtn').addEventListener('click', async () => {
+    const ref = getActiveSession()?.reflection;
+    if (!ref?.essayMarkdown) {
+      showToast('请先生成读后感');
+      return;
+    }
+    await navigator.clipboard.writeText(`# ${ref.essayTitle || ''}\n\n${ref.essayMarkdown}`);
+    showToast('已复制全文');
+  });
+
+  $('exportMdBtn').addEventListener('click', () => {
+    const ref = getActiveSession()?.reflection;
+    if (!ref?.essayMarkdown) {
+      showToast('请先生成读后感');
+      return;
+    }
+    const bookName = (state.activeBook?.title || '读后感').replace(/[\\/:*?"<>|]/g, '');
+    const md = `# ${ref.essayTitle || bookName}\n\n${ref.essayMarkdown}\n\n---\n\n### 朋友圈短文案\n\n${getCurrentMomentsCopyText()}\n`;
+    const blob = new Blob([md], { type: 'text/markdown;charset=utf-8' });
+    const url = URL.createObjectURL(blob);
+    const a = document.createElement('a');
+    a.href = url;
+    a.download = `${bookName}-读后感.md`;
+    a.click();
+    URL.revokeObjectURL(url);
+    showToast('已导出 .md 文件');
+  });
+
+  // Settings Modal
+  const openSettings = () => {
+    $('wereadKeyInput').value = state.config.wereadApiKey || '';
+    $('authorSigInput').value = normalizeAuthorSig(state.config.authorName);
+    $('llmModeSelect').value = state.config.llmMode || 'claude-cli';
+    $('llmBaseUrlInput').value = state.config.llmBaseUrl || 'https://api.openai.com/v1';
+    $('llmModelInput').value = state.config.llmModel || 'gpt-4o';
+    $('customLlmFields').classList.toggle('hidden', $('llmModeSelect').value !== 'openai-compatible');
+    $('settingsFeedback').classList.add('hidden');
+    $('settingsBackdrop').classList.remove('hidden');
+  };
+  const closeSettings = () => $('settingsBackdrop').classList.add('hidden');
+
+  $('openSettingsBtn').addEventListener('click', openSettings);
+  $('closeSettingsBtn').addEventListener('click', closeSettings);
+  $('cancelSettingsBtn').addEventListener('click', closeSettings);
+  $('settingsBackdrop').addEventListener('click', (e) => {
+    if (e.target === $('settingsBackdrop')) closeSettings();
+  });
+
+  $('toggleKeyVisBtn').addEventListener('click', () => {
+    const inp = $('wereadKeyInput');
+    const show = inp.type === 'password';
+    inp.type = show ? 'text' : 'password';
+    $('toggleKeyVisBtn').textContent = show ? '隐藏' : '显示';
+  });
+
+  $('llmModeSelect').addEventListener('change', () => {
+    $('customLlmFields').classList.toggle(
+      'hidden',
+      $('llmModeSelect').value !== 'openai-compatible'
+    );
+  });
+
+  $('settingsForm').addEventListener('submit', async (e) => {
+    e.preventDefault();
+    const saveBtn = $('saveSettingsBtn');
+    const fb = $('settingsFeedback');
+    saveBtn.disabled = true;
+    saveBtn.textContent = '验证中…';
+    fb.classList.add('hidden');
+
+    try {
+      const newKey = $('wereadKeyInput').value.trim();
+      const resp = await fetch('/api/config', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          wereadApiKey: newKey,
+          authorName: $('authorSigInput').value.trim() || '掩卷札记',
+          llmMode: $('llmModeSelect').value,
+          llmBaseUrl: $('llmBaseUrlInput').value.trim(),
+          llmModel: $('llmModelInput').value.trim(),
+          llmApiKey: $('llmApiKeyInput').value.trim(),
+          syncShellEnv: $('syncShellEnvCheck').checked,
+          validate: Boolean(newKey),
+        }),
+      });
+      const data = await resp.json();
+      if (!resp.ok) throw new Error(data.error || '保存失败');
+
+      state.config = { ...state.config, ...data };
+      renderApiKeyStatus();
+      renderReflectionOutputs();
+
+      fb.className = 'feedback ok';
+      fb.textContent = data.verifyInfo
+        ? `连接成功，已同步 ${data.verifyInfo.finishedCount} 本已读完书籍`
+        : '设置已保存';
+      fb.classList.remove('hidden');
+
+      await loadShelf(true);
+      setTimeout(closeSettings, 700);
+    } catch (err) {
+      fb.className = 'feedback err';
+      fb.textContent = err.message;
+      fb.classList.remove('hidden');
+    } finally {
+      saveBtn.disabled = false;
+      saveBtn.textContent = '验证并保存';
+    }
+  });
+
+  bindDirectCardEditing();
+}
+
+async function bootstrap() {
+  applyTheme(localStorage.getItem(STORAGE_THEME_KEY) || 'light');
+  applyCardSkin(state.cardSkin);
+  bindEvents();
+
+  try {
+    const cfg = await apiFetch('/api/config');
+    state.config = { ...state.config, ...cfg };
+    renderApiKeyStatus();
+  } catch {
+    // ignore
+  }
+
+  if (state.config.hasWereadKey) {
+    await loadShelf(true);
+  } else {
+    $('shelfCountBadge').textContent = '待配置';
+    renderShelfList();
+  }
+}
+
+bootstrap();
