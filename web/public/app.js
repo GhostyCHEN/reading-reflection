@@ -6,7 +6,14 @@ import {
   buildObsidianJsonCanvas,
   buildObsidianMarkdown,
   buildObsidianEssayMarkdown,
+  resolveBookFlashcards,
 } from '/mindmap.js';
+import {
+  formatPlainBookReview,
+  renderCarouselSlidesHtml,
+  renderFlashcardsDeckHtml,
+  renderThemeCurationPosterHtml,
+} from '/studio-extras.js';
 
 const STORAGE_SESSIONS_KEY = 'weread_reflection_sessions_v1';
 const STORAGE_THEME_KEY = 'weread_reflection_theme';
@@ -32,12 +39,20 @@ const state = {
   sessions: loadStoredSessions(),
   activeView: 'chat',
   notesMode: 'text',
+  momentsLayout: 'single',
   chatFocus: 'reflection',
   isChatBusy: false,
   isSynthesizing: false,
   isGeneratingNotes: false,
   isEditingEssay: false,
   isEditingNotes: false,
+  activeStreamAbort: null,
+  isThemeSelectMode: false,
+  themeSelectedIds: [],
+  themeCurations: [],
+  activeThemeCuration: null,
+  isGeneratingTheme: false,
+  lastFlashbackKey: '',
   cardSkin: localStorage.getItem(STORAGE_SKIN_KEY) || 'weread',
 };
 
@@ -63,11 +78,32 @@ function loadStoredSessions() {
   }
 }
 
-function persistSessions() {
+function persistSessions(specificBookId = '') {
   try {
     localStorage.setItem(STORAGE_SESSIONS_KEY, JSON.stringify(state.sessions));
   } catch {
     // ignore storage quota errors
+  }
+  const targetBid = specificBookId || state.activeBook?.bookId;
+  if (targetBid && state.sessions[targetBid]) {
+    const sessPayload = {
+      ...state.sessions[targetBid],
+      bookMeta:
+        state.activeBook && state.activeBook.bookId === targetBid
+          ? {
+              bookId: state.activeBook.bookId,
+              title: state.activeBook.title,
+              author: state.activeBook.author,
+              category: state.activeBook.category,
+              finishedDate: state.activeBook.finishedDate,
+            }
+          : state.sessions[targetBid].bookMeta || null,
+    };
+    fetch('/api/sessions', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ bookId: targetBid, session: sessPayload }),
+    }).catch(() => {});
   }
 }
 
@@ -216,20 +252,60 @@ function switchView(view) {
 }
 
 function setNotesMode(mode) {
-  state.notesMode = mode === 'mindmap' ? 'mindmap' : 'text';
+  const validModes = ['text', 'mindmap', 'flashcards'];
+  state.notesMode = validModes.includes(mode) ? mode : 'text';
   const isMindmap = state.notesMode === 'mindmap';
+  const isFlashcards = state.notesMode === 'flashcards';
+  const isText = state.notesMode === 'text';
+
   document.querySelectorAll('[data-notes-mode]').forEach((btn) => {
     btn.classList.toggle('active', btn.dataset.notesMode === state.notesMode);
   });
-  $('notesArticleWrap').classList.toggle('hidden', isMindmap);
+  $('notesArticleWrap').classList.toggle('hidden', !isText);
   $('mindmapStageWrap').classList.toggle('hidden', !isMindmap);
-  $('toggleNotesEditBtn').classList.toggle('hidden', isMindmap);
+  $('flashcardsStageWrap').classList.toggle('hidden', !isFlashcards);
+  $('toggleNotesEditBtn').classList.toggle('hidden', !isText);
   $('expandMindmapBtn').classList.toggle('hidden', !isMindmap);
   $('exportMindmapPngBtn').classList.toggle('hidden', !isMindmap);
 
   if (isMindmap) {
     refreshMindmapStage(true);
+  } else if (isFlashcards) {
+    renderNotesFlashcardsStage();
   }
+}
+
+function renderNotesFlashcardsStage() {
+  const wrap = $('flashcardsStageWrap');
+  if (!wrap) return;
+  const bookTitle = state.activeBook?.title || '';
+  const notes = getActiveSession()?.bookNotes;
+  const cards = resolveBookFlashcards(bookTitle, notes);
+  wrap.innerHTML = renderFlashcardsDeckHtml(cards, bookTitle);
+  wrap.querySelectorAll('.flashcard-item').forEach((btn) => {
+    btn.addEventListener('click', () => {
+      const next = !btn.classList.contains('revealed');
+      btn.classList.toggle('revealed', next);
+      btn.setAttribute('aria-expanded', String(next));
+      const hint = btn.querySelector('.fc-toggle-hint');
+      if (hint) hint.textContent = next ? '点击收起底牌' : '点击揭晓底牌';
+    });
+  });
+}
+
+function setMomentsLayout(layout) {
+  state.momentsLayout = layout === 'carousel' ? 'carousel' : 'single';
+  const isCarousel = state.momentsLayout === 'carousel';
+  document.querySelectorAll('[data-moments-layout]').forEach((btn) => {
+    btn.classList.toggle('active', btn.dataset.momentsLayout === state.momentsLayout);
+  });
+  $('momentsShareCard').classList.toggle('hidden', isCarousel);
+  $('momentsCarouselWrap').classList.toggle('hidden', !isCarousel);
+  const dlLabel = $('downloadCardBtnText');
+  if (dlLabel) {
+    dlLabel.textContent = isCarousel ? '下载套图(4张)' : '下载长图';
+  }
+  renderShareCard();
 }
 
 function getActiveMindmapTree() {
@@ -339,13 +415,19 @@ function renderShelfList() {
 
   listEl.innerHTML = books
     .map((b) => {
-      const isActive = state.activeBook && state.activeBook.bookId === b.bookId;
+      const isActive =
+        !state.isThemeSelectMode && state.activeBook && state.activeBook.bookId === b.bookId;
+      const pickedIdx = state.themeSelectedIds.indexOf(b.bookId);
+      const isPicked = state.isThemeSelectMode && pickedIdx !== -1;
       const hasOut =
         state.sessions[b.bookId]?.reflection || state.sessions[b.bookId]?.bookNotes;
       const doneMark = hasOut ? ' · 已沉淀' : '';
       const genreTag = b.genreLabel ? `${escapeHtml(b.genreLabel)} · ` : '';
+      const checkNode = state.isThemeSelectMode
+        ? `<span class="shelf-check-pill">${isPicked ? pickedIdx + 1 : ''}</span>`
+        : '';
       return `
-        <button type="button" class="shelf-card ${isActive ? 'active' : ''}" data-book-id="${escapeHtml(b.bookId)}" role="listitem">
+        <button type="button" class="shelf-card ${isActive ? 'active' : ''} ${state.isThemeSelectMode ? 'theme-selectable' : ''} ${isPicked ? 'theme-selected' : ''}" data-book-id="${escapeHtml(b.bookId)}" role="listitem">
           <div class="shelf-card-cover">
             ${
               b.proxyCover
@@ -357,19 +439,51 @@ function renderShelfList() {
             <p class="shelf-card-title">${escapeHtml(b.title)}</p>
             <p class="shelf-card-sub">${genreTag}${escapeHtml(b.author)} · ${b.finishedDate ? `${escapeHtml(b.finishedDate)} 读完` : '已读完'}${doneMark}</p>
           </div>
+          ${checkNode}
         </button>`;
     })
     .join('');
 
   listEl.querySelectorAll('.shelf-card').forEach((btn) => {
     btn.addEventListener('click', () => {
-      const picked = state.finishedBooks.find((x) => x.bookId === btn.dataset.bookId);
+      const bid = btn.dataset.bookId;
+      if (state.isThemeSelectMode) {
+        const idx = state.themeSelectedIds.indexOf(bid);
+        if (idx !== -1) {
+          state.themeSelectedIds.splice(idx, 1);
+        } else if (state.themeSelectedIds.length >= 5) {
+          showToast('单次主题串讲最多勾选 5 本书');
+          return;
+        } else {
+          state.themeSelectedIds.push(bid);
+        }
+        updateThemePickerBar();
+        renderShelfList();
+        return;
+      }
+      const picked = state.finishedBooks.find((x) => x.bookId === bid);
       if (picked) {
         $('shelfModal').classList.add('hidden');
         selectBook(picked);
       }
     });
   });
+}
+
+function updateThemePickerBar() {
+  const bar = $('themePickerBar');
+  if (!bar) return;
+  bar.classList.toggle('hidden', !state.isThemeSelectMode);
+  $('toggleThemeModeBtn').classList.toggle('highlight-ready', state.isThemeSelectMode);
+  $('toggleThemeModeBtn').textContent = state.isThemeSelectMode ? '退出串讲' : '主题串讲';
+  const cnt = state.themeSelectedIds.length;
+  $('themePickedCount').textContent =
+    cnt === 0 ? '请勾选 2~5 本书' : `已选 ${cnt} 本${cnt < 2 ? '（还差 1 本）' : ''}`;
+  $('startThemeCurationBtn').disabled = cnt < 2 || state.isGeneratingTheme;
+  const histBtn = $('openHistoryThemeBtn');
+  if (histBtn) {
+    histBtn.classList.toggle('hidden', state.themeCurations.length === 0);
+  }
 }
 
 async function loadShelf(autoSelectFirst = true) {
@@ -482,12 +596,14 @@ function renderBookHeaderPrep(prep) {
 
   const popCount = (prep.popularHighlights || []).length;
   const myCount = (prep.myHighlights || []).length + (prep.myThoughts || []).length;
-  if (popCount > 0 || myCount > 0) {
+  const obsCount = (prep.obsidianMemories || []).length;
+  if (popCount > 0 || myCount > 0 || obsCount > 0) {
     $('toggleHighlightsBtn').classList.remove('hidden');
-    $('highlightsChipLabel').textContent =
-      myCount > 0
-        ? `热门划线 (${popCount}) · 我的笔记 (${myCount})`
-        : `查看全书热门划线 (${popCount})`;
+    const chips = [];
+    if (popCount > 0) chips.push(`热门划线 (${popCount})`);
+    if (myCount > 0) chips.push(`我的笔记 (${myCount})`);
+    if (obsCount > 0) chips.push(`知识库旧书联动 (${obsCount})`);
+    $('highlightsChipLabel').textContent = chips.join(' · ');
     renderHighlightsList(prep);
   } else {
     $('toggleHighlightsBtn').classList.add('hidden');
@@ -496,6 +612,19 @@ function renderBookHeaderPrep(prep) {
 
 function renderHighlightsList(prep) {
   const items = [];
+  for (const mem of prep.obsidianMemories || []) {
+    const snippet =
+      mem.reviewSnippet ||
+      (mem.thoughts?.length ? `曾批注：“${mem.thoughts[0]}”` : '') ||
+      (mem.highlights?.length ? `曾划线：“${mem.highlights[0]}”` : '');
+    if (!snippet) continue;
+    items.push({
+      isObsidian: true,
+      meta: `Obsidian 第二大脑旧书记忆 · 《${mem.title}》${mem.author ? ` (${mem.author})` : ''}`,
+      quote: snippet,
+      hook: `联想到我之前在《${mem.title}》里留下的笔记：“${snippet.slice(0, 48)}…”，和今天这本书放在一起看，我觉得`,
+    });
+  }
   for (const t of prep.myThoughts || []) {
     items.push({
       meta: `我的想法${t.chapter ? ` · ${t.chapter}` : ''}`,
@@ -522,7 +651,7 @@ function renderHighlightsList(prep) {
   list.innerHTML = items
     .map(
       (it, idx) => `
-      <button type="button" class="hl-item" data-idx="${idx}">
+      <button type="button" class="hl-item ${it.isObsidian ? 'obsidian-mem' : ''}" data-idx="${idx}">
         <p class="hl-quote">${escapeHtml(it.quote)}</p>
         <span class="hl-meta">${escapeHtml(it.meta)} · 点击作为话头</span>
       </button>`
@@ -574,12 +703,15 @@ function renderChatStream() {
   }
 
   stream.innerHTML = session.messages
-    .map((m) => {
+    .map((m, idx) => {
       const isUser = m.role === 'user';
       if (isUser) {
         return `
           <div class="msg-row user">
-            <div class="msg-bubble">${escapeHtml(m.content)}</div>
+            <div class="msg-user-wrap">
+              <div class="msg-bubble">${escapeHtml(m.content)}</div>
+              <button type="button" class="msg-edit-btn" data-edit-msg-idx="${idx}" title="修改这句话并从此处重新往下聊">修改重聊</button>
+            </div>
           </div>`;
       }
       return `
@@ -589,6 +721,24 @@ function renderChatStream() {
         </div>`;
     })
     .join('');
+
+  stream.querySelectorAll('.msg-edit-btn').forEach((btn) => {
+    btn.addEventListener('click', () => {
+      if (state.isChatBusy) {
+        state.activeStreamAbort?.abort();
+      }
+      const idx = Number(btn.dataset.editMsgIdx);
+      const targetMsg = session.messages[idx];
+      if (!targetMsg) return;
+      $('chatInput').value = targetMsg.content;
+      session.messages = session.messages.slice(0, idx);
+      session.quickAnchors = [];
+      persistSessions();
+      renderChatStream();
+      $('chatInput').focus();
+      showToast('已撤回至该轮发言，修改后回车即可按新方向重聊');
+    });
+  });
 
   stream.scrollTop = stream.scrollHeight;
   renderQuickAnchors(session.quickAnchors || []);
@@ -621,18 +771,29 @@ function renderQuickAnchors(anchors) {
 
 function updateControlsAvailability() {
   const hasBook = Boolean(state.activeBook);
-  const busy = state.isChatBusy || state.isSynthesizing || state.isGeneratingNotes;
+  const anyStreaming = state.isChatBusy || state.isSynthesizing || state.isGeneratingNotes;
   const session = getActiveSession();
-  $('sendChatBtn').disabled = !hasBook || busy;
-  $('synthesizeBtn').disabled = !hasBook || busy;
-  $('generateNotesBtn').disabled = !hasBook || busy;
+
+  const sendBtn = $('sendChatBtn');
+  if (anyStreaming) {
+    sendBtn.disabled = false;
+    sendBtn.className = 'btn btn-ghost';
+    sendBtn.innerHTML = '<span>停止</span>';
+  } else {
+    sendBtn.disabled = !hasBook;
+    sendBtn.className = 'btn btn-primary';
+    sendBtn.innerHTML = '<span>发送</span>';
+  }
+
+  $('synthesizeBtn').disabled = !hasBook || anyStreaming;
+  $('generateNotesBtn').disabled = !hasBook || anyStreaming;
   $('synthesizeBtn').classList.toggle(
     'highlight-ready',
     Boolean(session?.readyToSynthesize && !session?.reflection)
   );
 }
 
-async function fetchSse(url, payload, handlers = {}) {
+async function fetchSse(url, payload, handlers = {}, signal = undefined) {
   const headers = {
     'Content-Type': 'application/json',
     Accept: 'text/event-stream',
@@ -644,6 +805,7 @@ async function fetchSse(url, payload, handlers = {}) {
     method: 'POST',
     headers,
     body: JSON.stringify(payload),
+    signal,
   });
   if (!resp.ok || !resp.body) {
     const errData = await resp.json().catch(() => ({}));
@@ -710,6 +872,8 @@ async function triggerCoReaderTurn() {
   let liveBubble = null;
   let streamedReply = '';
   let completedPayload = null;
+  const ac = new AbortController();
+  state.activeStreamAbort = ac;
 
   try {
     const otherFinishedBooks = state.finishedBooks
@@ -746,7 +910,8 @@ async function triggerCoReaderTurn() {
         done: (data) => {
           completedPayload = data;
         },
-      }
+      },
+      ac.signal
     );
 
     removeStatusPill();
@@ -761,17 +926,31 @@ async function triggerCoReaderTurn() {
   } catch (err) {
     removeStatusPill();
     if (liveBubble) liveBubble.classList.remove('is-streaming');
-    showToast(err.message);
+    if (err.name === 'AbortError') {
+      if (streamedReply.trim()) {
+        session.messages.push({ role: 'assistant', content: `${streamedReply.trim()}（已手动停止）` });
+        persistSessions();
+        renderChatStream();
+      }
+      showToast('已停止当前生成');
+    } else {
+      showToast(err.message);
+    }
   } finally {
+    state.activeStreamAbort = null;
     state.isChatBusy = false;
     updateControlsAvailability();
   }
 }
 
 async function handleSendUserMessage() {
+  if (state.isChatBusy || state.isSynthesizing || state.isGeneratingNotes) {
+    state.activeStreamAbort?.abort();
+    return;
+  }
   const input = $('chatInput');
   const text = input.value.trim();
-  if (!text || !state.activeBook || state.isChatBusy) return;
+  if (!text || !state.activeBook) return;
   const session = getActiveSession();
   session.messages.push({ role: 'user', content: text });
   session.quickAnchors = [];
@@ -810,6 +989,9 @@ async function handleSynthesize() {
   proseEl.classList.add('is-streaming');
   renderReflectionOutputs();
 
+  const ac = new AbortController();
+  state.activeStreamAbort = ac;
+
   try {
     const otherFinishedBooks = state.finishedBooks
       .filter((b) => b.bookId !== state.activeBook.bookId)
@@ -846,7 +1028,8 @@ async function handleSynthesize() {
         done: (data) => {
           finalData = data;
         },
-      }
+      },
+      ac.signal
     );
 
     proseEl.classList.remove('is-streaming');
@@ -862,8 +1045,14 @@ async function handleSynthesize() {
     showToast('深度长文与朋友圈卡片均已流式生成完毕！可切换「朋友圈卡」下载海报');
   } catch (err) {
     proseEl.classList.remove('is-streaming');
-    showToast(err.message);
+    if (err.name === 'AbortError') {
+      persistSessions();
+      showToast('已停止生成，保留当前已流式输出的内容');
+    } else {
+      showToast(err.message);
+    }
   } finally {
+    state.activeStreamAbort = null;
     proseEl.classList.remove('is-streaming');
     state.isSynthesizing = false;
     $('synthesizeBtnText').textContent = '生成读后感';
@@ -893,6 +1082,9 @@ async function handleGenerateNotes() {
   const notesScrollEl = notesProseEl.closest('.essay-article');
   notesProseEl.classList.add('is-streaming');
   renderReflectionOutputs();
+
+  const acNotes = new AbortController();
+  state.activeStreamAbort = acNotes;
 
   try {
     const otherFinishedBooks = state.finishedBooks
@@ -930,7 +1122,8 @@ async function handleGenerateNotes() {
         done: (data) => {
           finalNotes = data;
         },
-      }
+      },
+      acNotes.signal
     );
 
     notesProseEl.classList.remove('is-streaming');
@@ -940,11 +1133,17 @@ async function handleGenerateNotes() {
     persistSessions();
     renderShelfList();
     renderReflectionOutputs();
-    showToast('全书读书笔记与思维导图均已生成！可切换「思维导图」或导出至 Obsidian');
+    showToast('读书笔记、思维导图与灵魂闪卡均已生成完毕');
   } catch (err) {
     notesProseEl.classList.remove('is-streaming');
-    showToast(err.message);
+    if (err.name === 'AbortError') {
+      persistSessions();
+      showToast('已停止梳理，保留当前已生成段落');
+    } else {
+      showToast(err.message);
+    }
   } finally {
+    state.activeStreamAbort = null;
     notesProseEl.classList.remove('is-streaming');
     state.isGeneratingNotes = false;
     $('generateNotesBtnText').textContent = '生成读书笔记';
@@ -1216,6 +1415,12 @@ function renderShareCard() {
         <span>微信读书</span>
       </footer>`;
   }
+
+  const carouselWrap = $('momentsCarouselWrap');
+  if (carouselWrap) {
+    const oneLiner = getActiveSession()?.bookNotes?.oneLiner || '';
+    carouselWrap.innerHTML = renderCarouselSlidesHtml(vm, skin, oneLiner);
+  }
 }
 
 // Render Moments Card, Full Essay, and Recall-First Book Notes
@@ -1267,32 +1472,37 @@ function renderReflectionOutputs() {
     const shouldAutoFit = state.activeView === 'notes' && state.notesMode === 'mindmap';
     refreshMindmapStage(shouldAutoFit);
   }
+  if (state.notesMode === 'flashcards') {
+    renderNotesFlashcardsStage();
+  }
 }
 
-// Persist Direct Inline Edits Across All 6 Card Architectures
+// Persist Direct Inline Edits Across All 6 Card Architectures & 3:4 Carousel Slides
 function bindDirectCardEditing() {
-  const card = $('momentsShareCard');
-  card.addEventListener(
-    'blur',
-    (e) => {
-      const el = e.target.closest('[data-edit-field]');
-      if (!el) return;
-      const field = el.dataset.editField;
-      const session = getActiveSession();
-      if (!session) return;
-      if (!session.reflection) session.reflection = {};
-      let val = el.innerText.trim();
-      if (field === 'momentsQuote') {
-        val = val.replace(/^摘录：/, '').replace(/^[“"]|[”"]$/g, '').trim();
-      }
-      if (field === 'customAuthor') {
-        val = val.replace(/^—\s*/, '').replace(/\s*读毕谨识$/, '').trim();
-      }
-      session.reflection[field] = val;
-      persistSessions();
-    },
-    true
-  );
+  const onEditableBlur = (e) => {
+    const el = e.target.closest('[data-edit-field]');
+    if (!el) return;
+    const field = el.dataset.editField;
+    const session = getActiveSession();
+    if (!session) return;
+    if (!session.reflection) session.reflection = {};
+    let val = el.innerText.trim();
+    if (field === 'momentsQuote') {
+      val = val.replace(/^摘录：/, '').replace(/^[“"]|[”"]$/g, '').trim();
+    }
+    if (field === 'customAuthor') {
+      val = val
+        .replace(/^—\s*/, '')
+        .replace(/\s*读毕谨识$/, '')
+        .replace(/\s*·\s*\d{4}-\d{2}-\d{2}\s*读毕$/, '')
+        .trim();
+    }
+    session.reflection[field] = val;
+    persistSessions();
+  };
+
+  $('momentsShareCard')?.addEventListener('blur', onEditableBlur, true);
+  $('momentsCarouselWrap')?.addEventListener('blur', onEditableBlur, true);
 
   $('editCardBadge').addEventListener('change', () => {
     const val = $('editCardBadge').value;
@@ -1316,19 +1526,49 @@ function getCurrentMomentsCopyText() {
   return getActiveSession()?.reflection?.momentsCopy || '';
 }
 
-// 3x Retina PNG Screenshot Download
+// 3x Retina PNG Screenshot Download (Single Long Card or 4-Card 3:4 Carousel Set)
 async function handleDownloadMomentsPng() {
-  const card = $('momentsShareCard');
   const btn = $('downloadCardBtn');
   const prevHtml = btn.innerHTML;
   btn.disabled = true;
   btn.innerHTML = '<span>导出中…</span>';
 
   try {
+    if (document.fonts?.ready) await document.fonts.ready;
+    const bookName = (state.activeBook?.title || '微信读书书评').replace(/[\\/:*?"<>|]/g, '');
+
+    if (state.momentsLayout === 'carousel') {
+      const wrap = $('momentsCarouselWrap');
+      if (document.activeElement && wrap.contains(document.activeElement)) {
+        document.activeElement.blur();
+      }
+      const slides = Array.from(wrap.querySelectorAll('.xhs-slide'));
+      for (let i = 0; i < slides.length; i++) {
+        const slide = slides[i];
+        const imgs = Array.from(slide.querySelectorAll('img'));
+        await Promise.all(imgs.map((img) => img.decode().catch(() => {})));
+        const bg = getComputedStyle(slide).backgroundColor;
+        const dataUrl = await domToPng(slide, {
+          scale: 3,
+          backgroundColor: bg,
+          style: { boxShadow: 'none', margin: '0' },
+        });
+        const a = document.createElement('a');
+        a.href = dataUrl;
+        a.download = `微信读书套图-${bookName}-0${i + 1}.png`;
+        document.body.appendChild(a);
+        a.click();
+        a.remove();
+        await new Promise((r) => setTimeout(r, 170));
+      }
+      showToast('已连续下载 4 张 3:4 超清滑动套图（1020×1362）');
+      return;
+    }
+
+    const card = $('momentsShareCard');
     if (document.activeElement && card.contains(document.activeElement)) {
       document.activeElement.blur();
     }
-    if (document.fonts?.ready) await document.fonts.ready;
     const imgs = Array.from(card.querySelectorAll('img'));
     await Promise.all(imgs.map((img) => img.decode().catch(() => {})));
 
@@ -1341,7 +1581,6 @@ async function handleDownloadMomentsPng() {
     });
     card.classList.remove('is-exporting');
 
-    const bookName = (state.activeBook?.title || '微信读书书评').replace(/[\\/:*?"<>|]/g, '');
     const a = document.createElement('a');
     a.href = dataUrl;
     a.download = `微信读书书评-${bookName}-${state.cardSkin}.png`;
@@ -1352,9 +1591,173 @@ async function handleDownloadMomentsPng() {
   } catch (err) {
     showToast(`导出失败：${err.message}`);
   } finally {
-    card.classList.remove('is-exporting');
+    $('momentsShareCard')?.classList.remove('is-exporting');
     btn.disabled = false;
     btn.innerHTML = prevHtml;
+  }
+}
+
+// 30-Second Random Old-Book Memory Flashback inside Bookshelf Modal
+function renderRandomShelfFlashback(forceShow = false) {
+  const box = $('shelfFlashbackBox');
+  if (!box) return;
+  if (!forceShow && !box.classList.contains('hidden')) {
+    box.classList.add('hidden');
+    return;
+  }
+
+  const pool = [];
+  for (const [bid, sess] of Object.entries(state.sessions)) {
+    if (!sess?.bookNotes) continue;
+    const shelfHit = state.finishedBooks.find((b) => b.bookId === bid);
+    const title =
+      shelfHit?.title ||
+      sess.bookMeta?.title ||
+      (bid === '3300220342' ? '康熙的红票：全球化中的清朝' : '');
+    const cards = resolveBookFlashcards(title, sess.bookNotes);
+    for (const c of cards) {
+      pool.push({ key: `${bid}:${c.q}`, bookId: bid, title, q: c.q, a: c.a });
+    }
+  }
+
+  box.classList.remove('hidden');
+  if (pool.length === 0) {
+    box.innerHTML = `<div class="muted" style="font-size:12.5px;">暂无已沉淀的书籍闪卡。为任意读完的书点击「生成读书笔记」后，这里即可随时随机抽查唤醒旧书记忆。</div>`;
+    return;
+  }
+
+  const candidates = pool.length > 1 ? pool.filter((x) => x.key !== state.lastFlashbackKey) : pool;
+  const picked = candidates[Math.floor(Math.random() * candidates.length)];
+  state.lastFlashbackKey = picked.key;
+
+  box.innerHTML = `
+    <div class="fb-bar">
+      <span><strong>30 秒旧书闪回</strong> · 来自《${escapeHtml(picked.title || '已读书籍')}》</span>
+      <div style="display:flex;gap:8px;">
+        <button type="button" id="nextFlashbackBtn" class="link-btn">换一张</button>
+        <button type="button" id="closeFlashbackBtn" class="link-btn muted">收起</button>
+      </div>
+    </div>
+    <button type="button" id="shelfFlashcardCard" class="flashcard-item">
+      <div class="fc-head">
+        <span class="fc-badge">记忆抽查</span>
+        <span class="fc-toggle-hint">先默想答案 · 点击翻开底牌</span>
+      </div>
+      <p class="fc-question">${escapeHtml(picked.q)}</p>
+      <div class="fc-answer-wrap">
+        <div class="fc-divider"></div>
+        <p class="fc-answer">${escapeHtml(picked.a)}</p>
+      </div>
+    </button>
+  `;
+
+  $('nextFlashbackBtn')?.addEventListener('click', () => renderRandomShelfFlashback(true));
+  $('closeFlashbackBtn')?.addEventListener('click', () => box.classList.add('hidden'));
+  $('shelfFlashcardCard')?.addEventListener('click', (e) => {
+    const cardEl = e.currentTarget;
+    cardEl.classList.toggle('revealed');
+  });
+}
+
+// Multi-Book Theme Curation Modal & SSE Generator
+function setThemeModalTab(tab) {
+  const isPoster = tab === 'poster';
+  document.querySelectorAll('[data-theme-tab]').forEach((btn) => {
+    btn.classList.toggle('active', btn.dataset.themeTab === tab);
+  });
+  $('themeEssayPane').classList.toggle('hidden', isPoster);
+  $('themePosterPane').classList.toggle('hidden', !isPoster);
+}
+
+function renderActiveThemeCuration() {
+  const cur = state.activeThemeCuration;
+  if (!cur) return;
+  $('themeTitleView').textContent = cur.themeTitle || '正在提炼跨书共读母题…';
+  $('themeThreadBox').classList.toggle('hidden', !Boolean(cur.coreThread));
+  $('themeThreadText').textContent = cur.coreThread || '';
+  $('themeEssayView').innerHTML = renderMarkdownProse(
+    cur.essayMarkdown,
+    '正在横向比对所选书目的核心脉络、互补视角与推荐阅读顺序…'
+  );
+  const sig = normalizeAuthorSig(state.config.authorName);
+  $('themePosterCard').innerHTML = renderThemeCurationPosterHtml(cur, sig);
+}
+
+async function handleRunThemeCuration() {
+  const selectedBooks = state.themeSelectedIds
+    .map((bid) => state.finishedBooks.find((b) => b.bookId === bid))
+    .filter(Boolean);
+  if (selectedBooks.length < 2 || state.isGeneratingTheme) return;
+
+  const customAngle = ($('themeAngleInput').value || '').trim();
+  const booksPayload = selectedBooks.map((b) => {
+    const sess = state.sessions[b.bookId];
+    return {
+      bookId: b.bookId,
+      title: b.title,
+      author: b.author,
+      cover: b.cover,
+      proxyCover: b.proxyCover,
+      category: b.category,
+      genreLabel: b.genreLabel,
+      summaryHint:
+        sess?.bookNotes?.oneLiner ||
+        sess?.reflection?.coreThesis ||
+        sess?.reflection?.momentsCopy ||
+        '',
+      quoteHint: sess?.reflection?.momentsQuote || '',
+    };
+  });
+
+  $('shelfModal').classList.add('hidden');
+  $('themeCurationModal').classList.remove('hidden');
+  setThemeModalTab('essay');
+
+  state.isGeneratingTheme = true;
+  state.activeThemeCuration = {
+    themeTitle: customAngle || '正在串联多书主题脉络…',
+    coreThread: '',
+    books: booksPayload,
+    essayMarkdown: '',
+  };
+  const proseEl = $('themeEssayView');
+  proseEl.classList.add('is-streaming');
+  renderActiveThemeCuration();
+
+  try {
+    let finalCur = null;
+    await fetchSse(
+      '/api/theme-curation-stream',
+      { books: booksPayload, customAngle },
+      {
+        snapshot: ({ curation }) => {
+          if (!curation) return;
+          state.activeThemeCuration = {
+            ...state.activeThemeCuration,
+            ...curation,
+          };
+          renderActiveThemeCuration();
+        },
+        done: (data) => {
+          finalCur = data;
+        },
+      }
+    );
+    if (finalCur) {
+      state.activeThemeCuration = finalCur;
+      state.themeCurations = [
+        finalCur,
+        ...state.themeCurations.filter((c) => c.id !== finalCur.id),
+      ];
+    }
+    renderActiveThemeCuration();
+    showToast('多书主题串讲已生成！可切换「合集书单海报」或一键归档至 Obsidian');
+  } catch (err) {
+    showToast(err.message);
+  } finally {
+    proseEl.classList.remove('is-streaming');
+    state.isGeneratingTheme = false;
+    updateThemePickerBar();
   }
 }
 
@@ -1370,6 +1773,105 @@ function bindEvents() {
   });
   document.querySelectorAll('[data-card-skin]').forEach((btn) => {
     btn.addEventListener('click', () => applyCardSkin(btn.dataset.cardSkin));
+  });
+  document.querySelectorAll('[data-moments-layout]').forEach((btn) => {
+    btn.addEventListener('click', () => setMomentsLayout(btn.dataset.momentsLayout));
+  });
+
+  // Shelf 30-second flashback & Multi-book Theme Curation controls
+  $('openFlashbackBtn').addEventListener('click', () => renderRandomShelfFlashback(false));
+  $('toggleThemeModeBtn').addEventListener('click', () => {
+    state.isThemeSelectMode = !state.isThemeSelectMode;
+    if (!state.isThemeSelectMode) {
+      state.themeSelectedIds = [];
+    } else if (state.activeBook && state.themeSelectedIds.length === 0) {
+      state.themeSelectedIds = [state.activeBook.bookId];
+    }
+    updateThemePickerBar();
+    renderShelfList();
+  });
+  $('startThemeCurationBtn').addEventListener('click', handleRunThemeCuration);
+  $('openHistoryThemeBtn').addEventListener('click', () => {
+    if (state.themeCurations.length === 0) return;
+    state.activeThemeCuration = state.themeCurations[0];
+    $('shelfModal').classList.add('hidden');
+    $('themeCurationModal').classList.remove('hidden');
+    setThemeModalTab('essay');
+    renderActiveThemeCuration();
+  });
+
+  document.querySelectorAll('[data-theme-tab]').forEach((btn) => {
+    btn.addEventListener('click', () => setThemeModalTab(btn.dataset.themeTab));
+  });
+  $('closeThemeModalBtn').addEventListener('click', () =>
+    $('themeCurationModal').classList.add('hidden')
+  );
+  $('themeCurationModal').addEventListener('click', (e) => {
+    if (e.target === $('themeCurationModal')) $('themeCurationModal').classList.add('hidden');
+  });
+
+  $('copyThemeCleanBtn').addEventListener('click', async () => {
+    const cur = state.activeThemeCuration;
+    if (!cur?.essayMarkdown) return;
+    const plain = formatPlainBookReview(cur.themeTitle, cur.essayMarkdown);
+    await navigator.clipboard.writeText(plain);
+    showToast('已复制纯净版主题书单串讲长文');
+  });
+
+  $('downloadThemePosterBtn').addEventListener('click', async () => {
+    if (!state.activeThemeCuration) return;
+    setThemeModalTab('poster');
+    const card = $('themePosterCard');
+    const btn = $('downloadThemePosterBtn');
+    btn.disabled = true;
+    try {
+      await new Promise((r) => requestAnimationFrame(r));
+      if (document.fonts?.ready) await document.fonts.ready;
+      const imgs = Array.from(card.querySelectorAll('img'));
+      await Promise.all(imgs.map((img) => img.decode().catch(() => {})));
+      const dataUrl = await domToPng(card, {
+        scale: 3,
+        backgroundColor: '#FFFFFF',
+        style: { boxShadow: 'none', margin: '0' },
+      });
+      const safeName = (state.activeThemeCuration.themeTitle || '私人主题书单').replace(
+        /[\\/:*?"<>|]/g,
+        ''
+      );
+      const a = document.createElement('a');
+      a.href = dataUrl;
+      a.download = `主题书单海报-${safeName}.png`;
+      a.click();
+      showToast('已下载 3 倍超清多书合集推荐海报');
+    } catch (err) {
+      showToast(`海报导出失败：${err.message}`);
+    } finally {
+      btn.disabled = false;
+    }
+  });
+
+  $('archiveThemeObsidianBtn').addEventListener('click', async () => {
+    const cur = state.activeThemeCuration;
+    if (!cur?.essayMarkdown) {
+      showToast('请等待主题书单生成完成');
+      return;
+    }
+    const btn = $('archiveThemeObsidianBtn');
+    btn.disabled = true;
+    try {
+      const res = await apiFetch('/api/archive-theme-obsidian', {
+        method: 'POST',
+        body: JSON.stringify(cur),
+      });
+      showObsidianArchiveToast({
+        vaultLabel: `${res.vaultLabel} / 主题书单`,
+        openPrimaryUri: res.openUri,
+      });
+    } catch (err) {
+      showToast(err.message);
+    } finally {
+      btn.disabled = false;
+    }
   });
 
   // Bookshelf modal open/close
@@ -1619,7 +2121,11 @@ function bindEvents() {
         state.activeBook?.finishedDate ||
         new Date().toISOString().slice(0, 10),
     };
-    const shelfTitles = state.finishedBooks.map((b) => b.title);
+    const allTitles = [
+      ...state.finishedBooks.map((b) => b.title),
+      ...(state.activePrep?.vaultBookTitles || []),
+    ];
+    const shelfTitles = Array.from(new Set(allTitles));
     const tree = getActiveMindmapTree();
     const bookName = String(bookMeta.title || '读书笔记')
       .replace(/^[《]|[》]$/g, '')
@@ -1806,6 +2312,17 @@ function bindEvents() {
     showToast('已复制朋友圈短评文字');
   });
 
+  $('copyCleanReviewBtn').addEventListener('click', async () => {
+    const ref = getActiveSession()?.reflection;
+    if (!ref?.essayMarkdown) {
+      showToast('请先生成读后感');
+      return;
+    }
+    const plain = formatPlainBookReview(ref.essayTitle, ref.essayMarkdown);
+    await navigator.clipboard.writeText(plain);
+    showToast('已复制纯净书评版（无 Markdown 符号，可直接粘贴至微信读书或豆瓣）');
+  });
+
   $('copyEssayBtn').addEventListener('click', async () => {
     const ref = getActiveSession()?.reflection;
     if (!ref?.essayMarkdown) {
@@ -1930,9 +2447,41 @@ async function bootstrap() {
   bindEvents();
 
   try {
-    const cfg = await apiFetch('/api/config');
-    state.config = { ...state.config, ...cfg };
-    renderApiKeyStatus();
+    const [cfg, diskData] = await Promise.all([
+      apiFetch('/api/config').catch(() => null),
+      apiFetch('/api/sessions').catch(() => null),
+    ]);
+    if (cfg) {
+      state.config = { ...state.config, ...cfg };
+      renderApiKeyStatus();
+    }
+    if (diskData) {
+      state.themeCurations = Array.isArray(diskData.curations) ? diskData.curations : [];
+      const diskSessions = diskData.sessions || {};
+      const unsyncedLocal = {};
+      for (const [bid, localSess] of Object.entries(state.sessions)) {
+        if (!diskSessions[bid] && localSess && (localSess.reflection || localSess.bookNotes || localSess.messages?.length)) {
+          unsyncedLocal[bid] = localSess;
+        }
+      }
+      for (const [bid, dSess] of Object.entries(diskSessions)) {
+        const seedBase = SEED_SESSIONS[bid] || {};
+        state.sessions[bid] = {
+          ...seedBase,
+          ...dSess,
+          bookNotes: dSess.bookNotes
+            ? { ...(seedBase.bookNotes || {}), ...dSess.bookNotes }
+            : seedBase.bookNotes || null,
+        };
+      }
+      if (Object.keys(unsyncedLocal).length > 0) {
+        fetch('/api/sessions', {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({ bulkSessions: unsyncedLocal }),
+        }).catch(() => {});
+      }
+    }
   } catch {
     // ignore
   }

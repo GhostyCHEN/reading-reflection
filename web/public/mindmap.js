@@ -682,6 +682,46 @@ function buildMermaidMindmapBlock(tree) {
   return lines.join('\n');
 }
 
+export function resolveBookFlashcards(bookTitle, notesObj = {}) {
+  const cleanBook = String(bookTitle || '本书').replace(/^[《]|[》]$/g, '');
+  if (Array.isArray(notesObj?.flashcards) && notesObj.flashcards.length > 0) {
+    return notesObj.flashcards.filter((c) => c && c.q && c.a).slice(0, 5);
+  }
+  if (notesObj?.flashcardsRaw) {
+    const parsed = String(notesObj.flashcardsRaw)
+      .split('\n')
+      .map((l) => l.replace(/^[-*•\d.)\s]+/, '').trim())
+      .filter((l) => l.includes('||'))
+      .map((l) => {
+        const [qPart, ...aRest] = l.split('||');
+        const q = qPart.replace(/^(?:Q|问|问题)[：:\s]*/i, '').trim();
+        const a = aRest.join('||').replace(/^(?:A|答|答案)[：:\s]*/i, '').trim();
+        return q && a ? { q, a } : null;
+      })
+      .filter(Boolean);
+    if (parsed.length > 0) return parsed.slice(0, 5);
+  }
+
+  // Fallback: derive up to 3 high-signal recall cards from existing notes structure
+  const derived = [];
+  if (notesObj?.coreQuestion && notesObj?.oneLiner) {
+    derived.push({
+      q: notesObj.coreQuestion,
+      a: notesObj.oneLiner,
+    });
+  }
+  const md = String(notesObj?.notesMarkdown || '');
+  const boldBullets = [...md.matchAll(/^[-*]\s+\*\*【?([^】*]{3,28})】?\*\*[：:]\s*(.+)$/gm)];
+  for (const m of boldBullets) {
+    if (derived.length >= 3) break;
+    derived.push({
+      q: `《${cleanBook}》中的「${m[1].trim()}」背后揭示了什么关键细节或深意？`,
+      a: m[2].replace(/\*\*(.+?)\*\*/g, '$1').trim(),
+    });
+  }
+  return derived.slice(0, 3);
+}
+
 export function buildObsidianMarkdown({
   bookMeta = {},
   notesObj = {},
@@ -788,6 +828,25 @@ export function buildObsidianMarkdown({
     highlightsAppendix = `${hlLines.join('\n')}\n`;
   }
 
+  const flashcards = resolveBookFlashcards(cleanTitle, notesObj);
+  let flashcardsAppendix = '';
+  if (flashcards.length > 0) {
+    const fcLines = [
+      '\n## 灵魂自测闪卡（半年防遗忘 · 兼容 Spaced Repetition）',
+      '',
+      '#flashcards',
+      '',
+    ];
+    flashcards.forEach((fc, idx) => {
+      fcLines.push(`> [!question]- 自测追问 ${idx + 1}：${fc.q}`);
+      fcLines.push(`> ${injectObsidianWikilinks(fc.a, cleanTitle, shelfTitles)}`);
+      fcLines.push('');
+      fcLines.push(`${fc.q} :: ${fc.a.replace(/\n+/g, ' ')}`);
+      fcLines.push('');
+    });
+    flashcardsAppendix = fcLines.join('\n');
+  }
+
   const reflectionAppendix =
     !separateEssayLink && reflectionObj?.essayMarkdown
       ? `\n---\n\n## 附：我的第一人称读后感\n\n### ${reflectionObj.essayTitle || ''}\n\n${injectObsidianWikilinks(
@@ -797,7 +856,7 @@ export function buildObsidianMarkdown({
         )}\n`
       : '';
 
-  return `${fmLines.join('\n')}\n# 《${cleanTitle}》读书笔记\n\n${calloutLines.join('\n')}\n${canvasEmbedLine}${mermaidSection}\n${linkedNotesBody}\n${highlightsAppendix}${reflectionAppendix}`;
+  return `${fmLines.join('\n')}\n# 《${cleanTitle}》读书笔记\n\n${calloutLines.join('\n')}\n${canvasEmbedLine}${mermaidSection}\n${linkedNotesBody}\n${flashcardsAppendix}${highlightsAppendix}${reflectionAppendix}`;
 }
 
 export function buildObsidianEssayMarkdown({

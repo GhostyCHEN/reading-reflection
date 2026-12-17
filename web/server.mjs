@@ -5,6 +5,15 @@ import path from 'node:path';
 import os from 'node:os';
 import { spawn } from 'node:child_process';
 import { fileURLToPath } from 'node:url';
+import {
+  loadAllDiskSessions,
+  saveDiskSession,
+  deleteDiskSession,
+  loadThemeCurations,
+  saveThemeCuration,
+  retrieveRelatedObsidianMemories,
+  archiveThemeCurationToObsidian,
+} from './obsidian-memory.mjs';
 
 const __filename = fileURLToPath(import.meta.url);
 const __dirname = path.dirname(__filename);
@@ -797,6 +806,18 @@ function buildPrepSummaryForPrompt(prep, otherFinishedBooks = []) {
       lines.push(`- ${r}`);
     }
   }
+  if (prep?.obsidianMemories?.length) {
+    lines.push(
+      '【用户本机 Obsidian 第二大脑中的关联历史阅读记忆（真实旧书评、个人批注与划线 · 极其珍贵，探讨或成文时若契合可自然唤醒呼应）】'
+    );
+    for (const mem of prep.obsidianMemories.slice(0, 5)) {
+      const parts = [`《${mem.title}》(${mem.author || '未知'})`];
+      if (mem.reviewSnippet) parts.push(`用户旧书评/总结：“${mem.reviewSnippet}”`);
+      if (mem.thoughts?.length) parts.push(`用户曾批注：“${mem.thoughts.join(' / ')}”`);
+      if (mem.highlights?.length) parts.push(`曾划线：“${mem.highlights[0]}”`);
+      lines.push(`- ${parts.join(' | ')}`);
+    }
+  }
   if (otherFinishedBooks?.length) {
     lines.push(
       `【用户微信读书书架上已读完的其他书籍（供横向旁征博引联动）】${otherFinishedBooks
@@ -940,7 +961,7 @@ const BOOK_NOTES_STREAM_SYSTEM_PROMPT = `你是「记忆唤醒型（Recall-First
    - \`### 四、 原书金句 & 我的掩卷批注\`：精选 2~3 句原书真实高赞划线（\`> “……”\`），随后列出站在用户第一人称（“我”）的读后冷思考与跨书关联。
 
 【流式输出格式铁律（严禁输出 JSON 或 \`\`\` 代码块）】：
-必须严格依次按以下 5 个 ===标记=== 分段输出纯文本，直接从 ===NOTES_TITLE=== 开始：
+必须严格依次按以下 6 个 ===标记=== 分段输出纯文本，直接从 ===NOTES_TITLE=== 开始：
 ===NOTES_TITLE===
 《书名》· 全书脉络与记忆唤醒笔记
 ===CORE_QUESTION===
@@ -950,7 +971,29 @@ const BOOK_NOTES_STREAM_SYSTEM_PROMPT = `你是「记忆唤醒型（Recall-First
 ===NOTES_BODY===
 按上述四节组织的完整 Markdown 读书笔记正文
 ===MINDMAP_MD===
-高浓缩短词化三层思维导图树（每个节点严格控制在 6~18 字以内！使用 \`# 书名\` 作为根节点，\`## 分支名\` 作为 4 个一级分支，\`- 二级关键节点\` 与两空格缩进 \`  - 三级具象动作/切片\`，共约 16~24 个精炼节点，严禁写长句子）`;
+高浓缩短词化三层思维导图树（每个节点严格控制在 6~18 字以内！使用 \`# 书名\` 作为根节点，\`## 分支名\` 作为 4 个一级分支，\`- 二级关键节点\` 与两空格缩进 \`  - 三级具象动作/切片\`，共约 16~24 个精炼节点，严禁写长句子）
+===FLASHCARDS===
+3 张半年后防遗忘「灵魂自测闪卡」（每行 1 张，共 3 行，严格按 \`Q: 具象场景或反常识追问（15~36字） || A: 一针见血的全书核心底牌回答（45~90字）\` 格式输出，不加序号）`;
+
+const THEME_CURATION_STREAM_SYSTEM_PROMPT = `你是「私人深读主题书单与跨书横向串讲」主笔。
+用户从自己最近真正读完的书架里挑出了 2~5 本书，希望把它们横向打通，产出一份既有思想纵深、又能直接发朋友圈海报或归档进 Obsidian 知识库（MOC）的《私人主题推荐书单》。
+
+严格遵守以下准则：
+1. 100% 站在用户第一人称（“我”）视角：绝不把几本书的简介机械拼贴在一起！必须找出这几本书之间真正的暗线张力（例如：视角互补、宏大与微观互证、理论与实操咬合、或者两位作者在同一母题上的针锋相对）。
+2. 若输入中附带了用户对某本书已沉淀的个人读后感主心骨或一句底牌，必须原汁原味融入串讲之中。
+3. 明确给出「阅读先后顺序建议」：告诉朋友如果是第一次接触这个主题，建议先翻开哪本破冰、再读哪本深潜、哪本用来解毒或对照。
+4. 严格去 AI 腔：严禁使用“总而言之/综上所述/不可多得的佳作/振聋发聩/醍醐灌顶/画卷”，拒绝空洞排比。
+
+【流式输出格式铁律（严禁输出 JSON 或 \`\`\` 代码块）】：
+必须严格依次按以下 4 个 ===标记=== 分段输出纯文本，直接从 ===THEME_TITLE=== 开始：
+===THEME_TITLE===
+有锋芒与吸引力的私人主题书单标题（10~22字，不带书名号）
+===CORE_THREAD===
+一句话点透把这几本书放在一起读的底层暗线与化学反应（45~90字）
+===BOOK_PILLS===
+每本书占 1 行，严格按 \`书名 || 一句话独家点睛定位（24~48字） || 推荐顺位标签（4~8字，如：破冰首选 / 底层深潜 / 冷峻对照）\` 输出
+===CURATION_ESSAY===
+900~1500字第一人称跨书横向串讲随笔（Markdown 正文，自然呼吸分段，可用小标题或引用块，结尾给出真诚的共读邀请）`;
 
 const SYNTHESIS_TAGS = [
   ['===ESSAY_TITLE===', 'essayTitle'],
@@ -969,7 +1012,63 @@ const BOOK_NOTES_TAGS = [
   ['===ONE_LINER===', 'oneLiner'],
   ['===NOTES_BODY===', 'notesMarkdown'],
   ['===MINDMAP_MD===', 'mindmapMarkdown'],
+  ['===FLASHCARDS===', 'flashcardsRaw'],
 ];
+
+const THEME_CURATION_TAGS = [
+  ['===THEME_TITLE===', 'themeTitle'],
+  ['===CORE_THREAD===', 'coreThread'],
+  ['===BOOK_PILLS===', 'bookPillsRaw'],
+  ['===CURATION_ESSAY===', 'essayMarkdown'],
+];
+
+function parseFlashcardsRaw(rawText = '') {
+  return String(rawText || '')
+    .split('\n')
+    .map((l) => l.replace(/^[-*•\d.)\s]+/, '').trim())
+    .filter((l) => l.includes('||'))
+    .map((l) => {
+      const [qPart, ...aRest] = l.split('||');
+      const q = qPart.replace(/^(?:Q|问|问题)[：:\s]*/i, '').trim();
+      const a = aRest.join('||').replace(/^(?:A|答|答案)[：:\s]*/i, '').trim();
+      return q && a ? { q, a } : null;
+    })
+    .filter(Boolean)
+    .slice(0, 5);
+}
+
+function parseThemeBookPills(rawText = '', fallbackBooks = []) {
+  const parsed = String(rawText || '')
+    .split('\n')
+    .map((l) => l.replace(/^[-*•\d.)\s]+/, '').trim())
+    .filter((l) => l.includes('||'))
+    .map((l) => {
+      const parts = l.split('||').map((s) => s.trim());
+      return {
+        title: (parts[0] || '').replace(/^[《]|[》]$/g, ''),
+        takeaway: parts[1] || '',
+        orderTag: parts[2] || '精选共读',
+      };
+    })
+    .filter((x) => x.title);
+
+  if (!fallbackBooks.length) return parsed;
+  return fallbackBooks.map((fb, idx) => {
+    const cleanFb = String(fb.title || '').replace(/^[《]|[》]$/g, '');
+    const hit =
+      parsed.find((p) => p.title === cleanFb || cleanFb.includes(p.title) || p.title.includes(cleanFb)) ||
+      parsed[idx];
+    return {
+      bookId: fb.bookId || '',
+      title: cleanFb,
+      author: fb.author || '',
+      cover: fb.cover || '',
+      proxyCover: fb.proxyCover || '',
+      takeaway: hit?.takeaway || fb.summaryHint || '值得一读的拼图视角',
+      orderTag: hit?.orderTag || `第 ${idx + 1} 站`,
+    };
+  });
+}
 
 function parseStreamingTags(raw, tagDefs, fallbackField) {
   const partial = {};
@@ -1290,6 +1389,67 @@ const server = http.createServer(async (req, res) => {
       return;
     }
 
+    // 3C. Persistent Disk Sessions & Multi-Book Curations (`GET/POST/DELETE /api/sessions`)
+    if (pathname === '/api/sessions' && req.method === 'GET') {
+      const [sessions, curations] = await Promise.all([
+        loadAllDiskSessions(),
+        loadThemeCurations(),
+      ]);
+      sendJson(res, 200, { sessions, curations });
+      return;
+    }
+
+    if (pathname === '/api/sessions' && req.method === 'POST') {
+      const body = await readJsonBody(req);
+      if (body.bulkSessions && typeof body.bulkSessions === 'object') {
+        const existing = await loadAllDiskSessions();
+        for (const [bid, sess] of Object.entries(body.bulkSessions)) {
+          if (!existing[bid] && sess && typeof sess === 'object') {
+            await saveDiskSession(bid, sess);
+          }
+        }
+        sendJson(res, 200, { ok: true });
+        return;
+      }
+      if (!body.bookId || !body.session) {
+        sendJson(res, 400, { error: '缺少 bookId 或 session 数据' });
+        return;
+      }
+      const saved = await saveDiskSession(body.bookId, body.session);
+      sendJson(res, 200, { ok: true, session: saved });
+      return;
+    }
+
+    if (pathname === '/api/sessions' && req.method === 'DELETE') {
+      const body = await readJsonBody(req);
+      if (body.bookId) {
+        await deleteDiskSession(body.bookId);
+      }
+      sendJson(res, 200, { ok: true });
+      return;
+    }
+
+    // 3D. Archive Multi-Book Theme Curation to Primary Obsidian Vault
+    if (pathname === '/api/archive-theme-obsidian' && req.method === 'POST') {
+      const body = await readJsonBody(req);
+      const cfg = await loadConfig();
+      const target = resolveObsidianTarget(cfg, body.vaultDir || '');
+      if (!target.ready) {
+        sendJson(res, 400, {
+          error: '未检测到本地 Obsidian 知识库，请先在右上角设置中填写路径。',
+        });
+        return;
+      }
+      const result = await archiveThemeCurationToObsidian(target, body);
+      sendJson(res, 200, {
+        ok: true,
+        vaultLabel: target.vaultLabel,
+        filePathMasked: maskHomePath(result.filePath),
+        openUri: result.openUri,
+      });
+      return;
+    }
+
     // 4. Shelf API — Strictly recently finished books (`finishReading === 1`)
     if (pathname === '/api/shelf' && req.method === 'GET') {
       const apiKey = await resolveActiveKey(req);
@@ -1392,6 +1552,18 @@ const server = http.createServer(async (req, res) => {
       }
 
       if (bookId.startsWith('custom-')) {
+        const cfgLocal = await loadConfig();
+        const obsMem = retrieveRelatedObsidianMemories(
+          resolveObsidianTarget(cfgLocal),
+          {
+            bookId,
+            title: body.title || '自选书籍',
+            author: body.author || '',
+            category: body.category || '自选刚读完',
+            intro: body.intro || '',
+          },
+          5
+        );
         sendJson(res, 200, {
           bookId,
           info: {
@@ -1411,6 +1583,9 @@ const server = http.createServer(async (req, res) => {
           myThoughts: [],
           publicGoodReviews: [],
           publicCriticalReviews: [],
+          obsidianMemories: obsMem.relatedMemories,
+          vaultBookTitles: obsMem.vaultBookTitles,
+          totalVaultBooks: obsMem.totalVaultBooks,
         });
         return;
       }
@@ -1489,6 +1664,19 @@ const server = http.createServer(async (req, res) => {
         intro: resolvedIntro,
       });
 
+      const cfgForVault = await loadConfig();
+      const obsMem = retrieveRelatedObsidianMemories(
+        resolveObsidianTarget(cfgForVault),
+        {
+          bookId,
+          title: resolvedTitle,
+          author: infoRaw.author || body.author || '',
+          category: resolvedCategory,
+          intro: resolvedIntro,
+        },
+        5
+      );
+
       sendJson(res, 200, {
         bookId,
         info: {
@@ -1519,6 +1707,9 @@ const server = http.createServer(async (req, res) => {
         myThoughts,
         publicGoodReviews: extractPubReviews(goodRevRaw, 5),
         publicCriticalReviews: extractPubReviews(critRevRaw, 3),
+        obsidianMemories: obsMem.relatedMemories,
+        vaultBookTitles: obsMem.vaultBookTitles,
+        totalVaultBooks: obsMem.totalVaultBooks,
       });
       return;
     }
@@ -1739,7 +1930,7 @@ const server = http.createServer(async (req, res) => {
             .join('\n\n')
         : '（用户希望基于全书备课脉络、热门划线与核心张力，直接生成一份高密度记忆唤醒型全书读书笔记）';
 
-      const userPrompt = `【书籍深度备课资料】\n${prepBlock}\n\n【掩卷探讨与盘书对话全记录】\n${transcript}\n\n【当前书籍体裁专属笔记结构要求（${genreProfile.label} · 必须严格使用以下四节标题）】：\n${genreProfile.notesStructureSpec}\n\n【末尾 ===MINDMAP_MD=== 导图分支要求】：\n${genreProfile.mindmapBranchGuide} 每个导图节点压缩在 6~18 字以内！\n\n请为《${prep?.info?.title || ''}》实时流式生成记忆唤醒型读书笔记与短词思维导图树（严格依次使用 5 个 ===标记=== 输出）。`;
+      const userPrompt = `【书籍深度备课资料】\n${prepBlock}\n\n【掩卷探讨与盘书对话全记录】\n${transcript}\n\n【当前书籍体裁专属笔记结构要求（${genreProfile.label} · 必须严格使用以下四节标题）】：\n${genreProfile.notesStructureSpec}\n\n【===MINDMAP_MD=== 导图分支要求】：\n${genreProfile.mindmapBranchGuide} 每个导图节点压缩在 6~18 字以内！\n\n请为《${prep?.info?.title || ''}》实时流式生成记忆唤醒型读书笔记、短词思维导图树与 3 张防遗忘灵魂自测闪卡（严格依次使用 6 个 ===标记=== 输出）。`;
 
       initSse(res);
       const ac = new AbortController();
@@ -1757,6 +1948,9 @@ const server = http.createServer(async (req, res) => {
               BOOK_NOTES_TAGS,
               'notesMarkdown'
             );
+            if (partial.flashcardsRaw) {
+              partial.flashcards = parseFlashcardsRaw(partial.flashcardsRaw);
+            }
             sendSse(res, 'snapshot', { notes: partial, activeSection });
           },
         });
@@ -1769,11 +1963,91 @@ const server = http.createServer(async (req, res) => {
           oneLiner: partial.oneLiner || '',
           notesMarkdown: partial.notesMarkdown || rawAccum.trim(),
           mindmapMarkdown: partial.mindmapMarkdown || '',
+          flashcardsRaw: partial.flashcardsRaw || '',
+          flashcards: parseFlashcardsRaw(partial.flashcardsRaw || ''),
         };
 
         sendSse(res, 'done', finalNotes);
       } catch (err) {
         sendSse(res, 'error', { error: err.message || '流式生成读书笔记异常' });
+      } finally {
+        if (!res.writableEnded) res.end();
+      }
+      return;
+    }
+
+    // 8C. SSE Streaming Multi-Book Theme Curation (`/api/theme-curation-stream`)
+    if (pathname === '/api/theme-curation-stream' && req.method === 'POST') {
+      const body = await readJsonBody(req);
+      const cfg = await loadConfig();
+      const books = Array.isArray(body.books) ? body.books.slice(0, 6) : [];
+      if (books.length < 2) {
+        sendJson(res, 400, { error: '请至少勾选 2 本已读完的书籍进行主题串讲' });
+        return;
+      }
+      const customAngle = String(body.customAngle || '').trim();
+
+      const booksBrief = books
+        .map((b, idx) => {
+          const lines = [
+            `【书目 ${idx + 1}】《${b.title}》（作者：${b.author || '未知'} · 分类：${b.category || b.genreLabel || '已读完'}）`,
+          ];
+          if (b.summaryHint) lines.push(`  - 用户已沉淀核心洞察/底牌：${b.summaryHint}`);
+          if (b.quoteHint) lines.push(`  - 代表金句：“${b.quoteHint}”`);
+          return lines.join('\n');
+        })
+        .join('\n\n');
+
+      const angleLine = customAngle
+        ? `\n【用户指定的串讲切入主题/视角】：“${customAngle}”（请围绕该主题深挖这几本书的内在呼应与碰撞）\n`
+        : '\n【串讲视角要求】：请敏锐捕捉这几本书之间最意想不到的暗线张力、互补视角或演进脉络，提炼出一个令人眼前一亮的共读母题。\n';
+
+      const userPrompt = `以下是用户刚读完并挑选出来的 ${books.length} 本书：\n\n${booksBrief}\n${angleLine}\n请站在用户第一人称（“我”）视角，严格按 4 个 ===标记=== 实时流式输出《私人深读主题书单》横向串讲长文与每本书的一句话点睛定位。`;
+
+      initSse(res);
+      const ac = new AbortController();
+      req.on('close', () => ac.abort());
+
+      let rawAccum = '';
+      try {
+        await streamLLM(cfg, THEME_CURATION_STREAM_SYSTEM_PROMPT, userPrompt, {
+          signal: ac.signal,
+          onThinking: () => sendSse(res, 'thinking', { status: 'thinking' }),
+          onTextDelta: (chunk) => {
+            rawAccum += chunk;
+            const { partial, activeSection } = parseStreamingTags(
+              rawAccum,
+              THEME_CURATION_TAGS,
+              'essayMarkdown'
+            );
+            sendSse(res, 'snapshot', {
+              curation: {
+                themeTitle: partial.themeTitle || '',
+                coreThread: partial.coreThread || '',
+                books: parseThemeBookPills(partial.bookPillsRaw, books),
+                essayMarkdown: partial.essayMarkdown || '',
+              },
+              activeSection,
+            });
+          },
+        });
+
+        const { partial } = parseStreamingTags(rawAccum, THEME_CURATION_TAGS, 'essayMarkdown');
+        const finalCuration = {
+          id: `theme-${Date.now()}`,
+          themeTitle:
+            partial.themeTitle ||
+            customAngle ||
+            `${books.map((b) => `《${b.title}》`).slice(0, 2).join('×')}深读串讲`,
+          coreThread: partial.coreThread || '',
+          books: parseThemeBookPills(partial.bookPillsRaw, books),
+          essayMarkdown: partial.essayMarkdown || rawAccum.trim(),
+          createdAt: new Date().toISOString().slice(0, 10),
+        };
+        await saveThemeCuration(finalCuration);
+        sendSse(res, 'done', finalCuration);
+      } catch (err) {
+        sendSse(res, 'error', { error: err.message || '主题串讲流式生成异常' });
       } finally {
         if (!res.writableEnded) res.end();
       }

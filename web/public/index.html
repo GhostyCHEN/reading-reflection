@@ -183,6 +183,9 @@
                 <button type="button" class="focus-pill" data-notes-mode="mindmap">
                   思维导图
                 </button>
+                <button type="button" class="focus-pill" data-notes-mode="flashcards">
+                  记忆闪卡
+                </button>
               </div>
               <button type="button" id="toggleNotesEditBtn" class="btn btn-ghost">编辑笔记</button>
               <button type="button" id="expandMindmapBtn" class="btn btn-ghost hidden">展开全部</button>
@@ -239,12 +242,22 @@
               <button type="button" id="mindmapZoomInBtn" class="zoom-pill-btn" title="放大" aria-label="放大">+</button>
             </div>
           </div>
+
+          <div id="flashcardsStageWrap" class="flashcards-stage-wrap hidden"></div>
         </section>
 
         <!-- VIEW 2: WeChat Moments Share Card (6 Radically Distinct Architectures) -->
         <section id="viewMoments" class="view-pane hidden">
           <div class="studio-toolbar">
             <div class="toolbar-left">
+              <div class="focus-switch" role="group" aria-label="分享图形态">
+                <button type="button" class="focus-pill active" data-moments-layout="single" title="单张竖版朋友圈书评海报">
+                  长图
+                </button>
+                <button type="button" class="focus-pill" data-moments-layout="carousel" title="小红书 / 朋友圈九宫格 3:4 四张滑动套图">
+                  3:4 套图
+                </button>
+              </div>
               <div class="skin-group" role="group" aria-label="海报版式切换">
                 <button type="button" class="chip active" data-card-skin="weread">微信原生</button>
                 <button type="button" class="chip" data-card-skin="spread">杂志对开</button>
@@ -270,13 +283,14 @@
                 <svg class="icon" viewBox="0 0 20 20" fill="none" aria-hidden="true">
                   <path d="M10 3.5V12.5M6.5 9.2L10 12.8L13.5 9.2M4 15.8H16" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round" />
                 </svg>
-                <span>下载长图</span>
+                <span id="downloadCardBtnText">下载长图</span>
               </button>
             </div>
           </div>
 
           <div id="cardStage" class="card-stage">
             <article id="momentsShareCard" class="share-card-root"></article>
+            <div id="momentsCarouselWrap" class="carousel-stage-wrap hidden"></div>
           </div>
         </section>
 
@@ -288,7 +302,15 @@
               <button type="button" id="repolishBtn" class="btn btn-ghost">重新提炼</button>
             </div>
             <div class="toolbar-right">
-              <button type="button" id="copyEssayBtn" class="btn btn-ghost">复制全文</button>
+              <button
+                type="button"
+                id="copyCleanReviewBtn"
+                class="btn btn-soft"
+                title="自动剥离 Markdown 符号、保留自然段落与缩进引文，可直接粘贴至微信读书书评或豆瓣"
+              >
+                复制书评版
+              </button>
+              <button type="button" id="copyEssayBtn" class="btn btn-ghost">复制 MD</button>
               <button type="button" id="exportMdBtn" class="btn btn-ghost">导出 .md</button>
               <button type="button" id="archiveFromEssayBtn" class="btn btn-primary" title="一键归档读后感、读书笔记与导图白板至主力 Obsidian 库">
                 归档 Obsidian
@@ -321,6 +343,12 @@
           <span id="shelfCountBadge" class="badge-muted">加载中</span>
         </div>
         <div class="modal-head-actions">
+          <button type="button" id="openFlashbackBtn" class="btn btn-ghost" title="随机抽取一张过往已沉淀书籍的灵魂闪卡，30 秒唤醒旧书记忆">
+            30秒闪回
+          </button>
+          <button type="button" id="toggleThemeModeBtn" class="btn btn-soft" title="勾选 2~5 本已读书籍，生成跨书横向串讲书单与海报">
+            主题串讲
+          </button>
           <button type="button" id="refreshShelfBtn" class="btn btn-ghost">刷新</button>
           <button type="button" id="closeShelfBtn" class="icon-close" aria-label="关闭">
             <svg class="icon" viewBox="0 0 20 20" fill="none">
@@ -328,6 +356,24 @@
             </svg>
           </button>
         </div>
+      </div>
+
+      <!-- 30-Second Random Old-Book Memory Flashback Drawer -->
+      <div id="shelfFlashbackBox" class="shelf-flashback-box hidden"></div>
+
+      <!-- Multi-Book Theme Curation Picker Bar -->
+      <div id="themePickerBar" class="theme-picker-bar hidden">
+        <span id="themePickedCount" class="theme-picked-count">请勾选 2~5 本书</span>
+        <input
+          id="themeAngleInput"
+          type="text"
+          class="input theme-angle-input"
+          placeholder="可选：指定串讲母题（如“皇权与现代性”，留空则自动捕捉暗线）"
+        />
+        <button type="button" id="openHistoryThemeBtn" class="btn btn-ghost hidden">历史书单</button>
+        <button type="button" id="startThemeCurationBtn" class="btn btn-primary" disabled>
+          生成主题书单
+        </button>
       </div>
 
       <div class="shelf-search-row">
@@ -411,6 +457,46 @@
           <button type="submit" id="saveSettingsBtn" class="btn btn-primary">验证并保存</button>
         </div>
       </form>
+    </div>
+  </div>
+
+  <!-- Multi-Book Theme Curation Studio Modal (Poster + Essay + Obsidian Theme MOC) -->
+  <div id="themeCurationModal" class="modal-backdrop hidden">
+    <div class="modal-panel wide" role="dialog" aria-modal="true" aria-labelledby="themeCurationHeading">
+      <div class="modal-head">
+        <div class="modal-head-title">
+          <h2 id="themeCurationHeading">私人深读主题书单</h2>
+          <div class="focus-switch" role="group" aria-label="主题书单视图">
+            <button type="button" class="focus-pill active" data-theme-tab="essay">横向串讲长文</button>
+            <button type="button" class="focus-pill" data-theme-tab="poster">合集书单海报</button>
+          </div>
+        </div>
+        <div class="modal-head-actions">
+          <button type="button" id="copyThemeCleanBtn" class="btn btn-ghost">复制纯享版</button>
+          <button type="button" id="downloadThemePosterBtn" class="btn btn-soft">下载书单长图</button>
+          <button type="button" id="archiveThemeObsidianBtn" class="btn btn-primary">归档 Obsidian</button>
+          <button type="button" id="closeThemeModalBtn" class="icon-close" aria-label="关闭">
+            <svg class="icon" viewBox="0 0 20 20" fill="none">
+              <path d="M5 5L15 15M15 5L5 15" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" />
+            </svg>
+          </button>
+        </div>
+      </div>
+
+      <div id="themeEssayPane" class="theme-modal-body">
+        <h3 id="themeTitleView" class="essay-title">正在串联多书脉络…</h3>
+        <div id="themeThreadBox" class="recall-summary-box hidden">
+          <div class="recall-row">
+            <span class="recall-tag">共读暗线</span>
+            <p id="themeThreadText"></p>
+          </div>
+        </div>
+        <div id="themeEssayView" class="essay-prose"></div>
+      </div>
+
+      <div id="themePosterPane" class="theme-modal-body poster-bg hidden">
+        <article id="themePosterCard" class="theme-poster-card"></article>
+      </div>
     </div>
   </div>
 
