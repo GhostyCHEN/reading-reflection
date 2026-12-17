@@ -693,6 +693,11 @@ const BOOK_SPARK_SVG = `<svg viewBox="0 0 20 20" fill="none" aria-hidden="true">
   <path d="M15.8 3.2L16.4 4.9L18.1 5.5L16.4 6.1L15.8 7.8L15.2 6.1L13.5 5.5L15.2 4.9L15.8 3.2Z" fill="currentColor"/>
 </svg>`;
 
+const USER_READER_SVG = `<svg viewBox="0 0 20 20" fill="none" aria-hidden="true">
+  <circle cx="10" cy="6.8" r="3.1" stroke="currentColor" stroke-width="1.55" />
+  <path d="M4.4 16.3C5 13.5 7.2 11.8 10 11.8C12.8 11.8 15 13.5 15.6 16.3" stroke="currentColor" stroke-width="1.55" stroke-linecap="round" />
+</svg>`;
+
 function renderChatStream() {
   const stream = $('chatStream');
   const session = getActiveSession();
@@ -702,16 +707,17 @@ function renderChatStream() {
     return;
   }
 
+  const readerLabel = normalizeAuthorSig(state.config.authorName);
+
   stream.innerHTML = session.messages
     .map((m, idx) => {
       const isUser = m.role === 'user';
       if (isUser) {
         return `
           <div class="msg-row user">
-            <div class="msg-user-wrap">
-              <div class="msg-bubble">${escapeHtml(m.content)}</div>
-              <button type="button" class="msg-edit-btn" data-edit-msg-idx="${idx}" title="修改这句话并从此处重新往下聊">修改重聊</button>
-            </div>
+            <div class="msg-avatar user-avatar" title="${escapeHtml(readerLabel)}">${USER_READER_SVG}</div>
+            <div class="msg-bubble">${escapeHtml(m.content)}</div>
+            <button type="button" class="msg-edit-btn" data-edit-msg-idx="${idx}" title="修改这句话并从此处重新往下聊">修改重聊</button>
           </div>`;
       }
       return `
