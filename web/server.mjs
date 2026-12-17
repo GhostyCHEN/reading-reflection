@@ -125,6 +125,252 @@ function maskKey(key) {
   return `${key.slice(0, 8)}••••${key.slice(-4)}`;
 }
 
+// ============================================================================
+// OBSIDIAN PRIMARY VAULT AUTO-DETECTION & KNOWLEDGE BASE ARCHIVER
+// ============================================================================
+function maskHomePath(absPath) {
+  if (!absPath) return '';
+  const home = os.homedir();
+  return absPath.startsWith(home) ? `~${absPath.slice(home.length)}` : absPath;
+}
+
+function getObsidianRegistryPath() {
+  const home = os.homedir();
+  if (process.platform === 'darwin') {
+    return path.join(home, 'Library/Application Support/obsidian/obsidian.json');
+  }
+  if (process.platform === 'win32') {
+    return path.join(
+      process.env.APPDATA || path.join(home, 'AppData/Roaming'),
+      'obsidian/obsidian.json'
+    );
+  }
+  return path.join(home, '.config/obsidian/obsidian.json');
+}
+
+function detectLocalObsidianVaults() {
+  try {
+    const regPath = getObsidianRegistryPath();
+    if (!fs.existsSync(regPath)) return [];
+    const parsed = JSON.parse(fs.readFileSync(regPath, 'utf8'));
+    const vaultsObj = parsed?.vaults || {};
+    return Object.entries(vaultsObj)
+      .map(([id, meta]) => ({
+        id,
+        path: String(meta?.path || ''),
+        open: Boolean(meta?.open),
+        ts: Number(meta?.ts || 0),
+      }))
+      .filter((v) => v.path && fs.existsSync(v.path))
+      .sort((a, b) => Number(b.open) - Number(a.open) || b.ts - a.ts);
+  } catch {
+    return [];
+  }
+}
+
+function formatVaultDisplayName(vaultRoot, subRel = '') {
+  const isIcloud = vaultRoot.includes('iCloud~md~obsidian');
+  const baseName = path.basename(vaultRoot);
+  const rootLabel =
+    isIcloud && baseName === 'Documents' ? 'iCloud Obsidian 主库' : baseName || 'Obsidian';
+  return subRel ? `${rootLabel} / ${subRel}` : rootLabel;
+}
+
+function resolveObsidianTarget(cfg = {}, overrideDir = '') {
+  const rawCustom = String(overrideDir || cfg.obsidianVaultDir || '').trim();
+  const knownVaults = detectLocalObsidianVaults();
+
+  let vaultRoot = '';
+  let archiveBaseDir = '';
+  let isAutoDetected = false;
+
+  if (rawCustom) {
+    const expanded = rawCustom.startsWith('~/')
+      ? path.join(os.homedir(), rawCustom.slice(2))
+      : rawCustom;
+    const matchedVault = knownVaults.find(
+      (v) => expanded === v.path || expanded.startsWith(`${v.path}${path.sep}`)
+    );
+    if (matchedVault) {
+      vaultRoot = matchedVault.path;
+      archiveBaseDir =
+        expanded === matchedVault.path ? path.join(expanded, '读书笔记') : expanded;
+    } else if (fs.existsSync(path.join(expanded, '.obsidian'))) {
+      vaultRoot = expanded;
+      archiveBaseDir = path.join(expanded, '读书笔记');
+    } else {
+      vaultRoot = expanded;
+      archiveBaseDir = expanded;
+    }
+  } else if (knownVaults.length > 0) {
+    isAutoDetected = true;
+    vaultRoot = knownVaults[0].path;
+    const preferredDirs = ['读书笔记', '读书', 'Books', 'Reading'];
+    const found = preferredDirs.find((d) => {
+      try {
+        return fs.statSync(path.join(vaultRoot, d)).isDirectory();
+      } catch {
+        return false;
+      }
+    });
+    archiveBaseDir = path.join(vaultRoot, found || '读书笔记');
+  }
+
+  if (!archiveBaseDir) {
+    return {
+      ready: false,
+      isAutoDetected: false,
+      vaultRoot: '',
+      archiveBaseDir: '',
+      archiveDirMasked: '',
+      vaultLabel: '',
+      wereadPluginDir: '',
+      hasWereadPlugin: false,
+    };
+  }
+
+  let wereadPluginDir = '';
+  if (vaultRoot) {
+    for (const candidate of ['微信读书', 'WeRead']) {
+      const p = path.join(vaultRoot, candidate);
+      try {
+        if (fs.statSync(p).isDirectory()) {
+          wereadPluginDir = candidate;
+          break;
+        }
+      } catch {
+        // ignore
+      }
+    }
+  }
+
+  const subRel =
+    vaultRoot && archiveBaseDir.startsWith(`${vaultRoot}${path.sep}`)
+      ? path.relative(vaultRoot, archiveBaseDir).split(path.sep).join('/')
+      : '';
+
+  return {
+    ready: true,
+    isAutoDetected,
+    vaultRoot,
+    archiveBaseDir,
+    archiveDirMasked: maskHomePath(archiveBaseDir),
+    vaultLabel: formatVaultDisplayName(vaultRoot || archiveBaseDir, subRel),
+    wereadPluginDir,
+    hasWereadPlugin: Boolean(wereadPluginDir),
+  };
+}
+
+function findExistingWereadRawLink(target, safeBookTitle) {
+  if (!target?.vaultRoot || !target?.wereadPluginDir) return '';
+  const dir = path.join(target.vaultRoot, target.wereadPluginDir);
+  try {
+    const exactPath = path.join(dir, `${safeBookTitle}.md`);
+    if (fs.existsSync(exactPath)) {
+      return `${target.wereadPluginDir}/${safeBookTitle}`;
+    }
+    const shortPrefix = safeBookTitle.split(/[：:（(]/)[0].trim();
+    if (shortPrefix.length >= 2) {
+      const files = fs.readdirSync(dir);
+      const hit = files.find(
+        (f) => f.endsWith('.md') && f.replace(/\.md$/i, '').split(/[：:（(]/)[0].trim() === shortPrefix
+      );
+      if (hit) {
+        return `${target.wereadPluginDir}/${hit.replace(/\.md$/i, '')}`;
+      }
+    }
+  } catch {
+    // ignore
+  }
+  return '';
+}
+
+async function upsertObsidianMocIndex(target, item) {
+  const mocPath = path.join(target.archiveBaseDir, '深读归档书单.md');
+  const today = new Date().toISOString().slice(0, 10);
+  const subPrefix =
+    target.vaultRoot && target.archiveBaseDir.startsWith(`${target.vaultRoot}${path.sep}`)
+      ? `${path.relative(target.vaultRoot, target.archiveBaseDir).split(path.sep).join('/')}/`
+      : '';
+
+  const markerKey = String(item.bookId || item.safeBook).replace(/[^A-Za-z0-9\u4e00-\u9fa5_-]/g, '');
+  const startTag = `<!-- BOOK_START:${markerKey} -->`;
+  const endTag = `<!-- BOOK_END:${markerKey} -->`;
+
+  const links = [];
+  if (item.hasNotes) {
+    links.push(`[[${subPrefix}${item.safeBook}/${item.safeBook}-读书笔记|记忆唤醒笔记]]`);
+  }
+  if (item.hasCanvas) {
+    links.push(`[[${subPrefix}${item.safeBook}/${item.safeBook}-思维导图.canvas|思维导图白板]]`);
+  }
+  if (item.hasEssay) {
+    links.push(`[[${subPrefix}${item.safeBook}/${item.safeBook}-读后感|第一人称读后感]]`);
+  }
+  if (item.wereadRawLink) {
+    links.push(`[[${item.wereadRawLink}|微信读书原书划线档]]`);
+  }
+
+  const blockLines = [
+    startTag,
+    `### 《${item.safeBook}》`,
+    `- **作者**：${item.author || '佚名'} · **体裁**：${item.genreLabel || '深读'} · **读完**：${item.finishedDate || today} · **归档**：${today}`,
+    item.summaryLine ? `- **一句话底牌**：${item.summaryLine}` : '',
+    `- **知识入口**：${links.join(' · ')}`,
+    endTag,
+  ]
+    .filter(Boolean)
+    .join('\n');
+
+  let existing = '';
+  try {
+    existing = await fsp.readFile(mocPath, 'utf8');
+  } catch {
+    existing = '';
+  }
+
+  const anchor = '<!-- ARCHIVE_ENTRIES_TOP -->';
+  if (!existing.trim()) {
+    const fresh = [
+      '---',
+      'doc_type: reading-reflection-moc',
+      `updated_at: ${today}`,
+      'tags:',
+      '  - 读书笔记',
+      '  - 书单索引',
+      '  - MOC',
+      '---',
+      '',
+      '# 深读归档书单（Obsidian 知识总索引）',
+      '',
+      '> [!info] 自动维护说明',
+      '> 由 **微信读书 · 深读共创 (`reading-reflection`)** 自动归档维护。每本书独立成夹，串联「记忆唤醒读书笔记」「JSON Canvas 思维导图白板」「第一人称读后感」与「微信读书原始划线档」。',
+      '',
+      anchor,
+      '',
+      blockLines,
+      '',
+    ].join('\n');
+    await fsp.writeFile(mocPath, fresh, 'utf8');
+    return mocPath;
+  }
+
+  existing = existing.replace(/updated_at:\s*.*$/m, `updated_at: ${today}`);
+  const esc = (s) => s.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
+  const blockRegex = new RegExp(`${esc(startTag)}[\\s\\S]*?${esc(endTag)}`, 'm');
+
+  if (blockRegex.test(existing)) {
+    existing = existing.replace(blockRegex, blockLines);
+  } else if (existing.includes(anchor)) {
+    existing = existing.replace(anchor, `${anchor}\n\n${blockLines}`);
+  } else {
+    existing = `${existing.trimEnd()}\n\n${blockLines}\n`;
+  }
+
+  await fsp.writeFile(mocPath, existing, 'utf8');
+  return mocPath;
+}
+
 async function callWeread(apiKey, apiName, params = {}) {
   if (!apiKey) {
     const err = new Error('尚未配置微信读书 API Key，请点击右上角「API Key 设置」填入 wrk- 开头的密钥。');
@@ -881,6 +1127,7 @@ const server = http.createServer(async (req, res) => {
     // 3. Config API (GET & POST)
     if (pathname === '/api/config' && req.method === 'GET') {
       const cfg = await loadConfig();
+      const obsidianStatus = resolveObsidianTarget(cfg);
       sendJson(res, 200, {
         hasWereadKey: Boolean(cfg.wereadApiKey),
         maskedWereadKey: maskKey(cfg.wereadApiKey),
@@ -891,6 +1138,7 @@ const server = http.createServer(async (req, res) => {
         hasLlmKey: Boolean(cfg.llmApiKey),
         authorName: cfg.authorName,
         obsidianVaultDir: cfg.obsidianVaultDir || '',
+        obsidianStatus,
       });
       return;
     }
@@ -931,6 +1179,7 @@ const server = http.createServer(async (req, res) => {
       if (body.syncShellEnv !== false && saved.wereadApiKey) {
         await syncKeyToZshenv(saved.wereadApiKey);
       }
+      const obsidianStatus = resolveObsidianTarget(saved);
 
       sendJson(res, 200, {
         ok: true,
@@ -943,48 +1192,100 @@ const server = http.createServer(async (req, res) => {
         hasLlmKey: Boolean(saved.llmApiKey),
         authorName: saved.authorName,
         obsidianVaultDir: saved.obsidianVaultDir || '',
+        obsidianStatus,
         verifyInfo,
       });
       return;
     }
 
-    // 3B. Direct Save to Local Obsidian Vault Directory (`POST /api/save-obsidian`)
-    if (pathname === '/api/save-obsidian' && req.method === 'POST') {
+    // 3B. One-Click Full Archive to Primary Obsidian Vault (`POST /api/archive-obsidian` & `/api/save-obsidian`)
+    if (
+      (pathname === '/api/archive-obsidian' || pathname === '/api/save-obsidian') &&
+      req.method === 'POST'
+    ) {
       const body = await readJsonBody(req);
       const cfg = await loadConfig();
-      const rawDir = String(body.vaultDir || cfg.obsidianVaultDir || '').trim();
-      if (!rawDir) {
+      const target = resolveObsidianTarget(cfg, body.vaultDir || '');
+      if (!target.ready) {
         sendJson(res, 400, {
-          error: '尚未配置本地 Obsidian 目录，请在右上角设置中填写路径，或直接使用导出按钮下载文件。',
+          error:
+            '未自动检测到本机 Obsidian 知识库，请点击右上角「API Key」设置填写本地 Obsidian 目录，或使用单文件导出按钮。',
         });
         return;
       }
-      const expandedDir = rawDir.startsWith('~/')
-        ? path.join(os.homedir(), rawDir.slice(2))
-        : rawDir;
-      await fsp.mkdir(expandedDir, { recursive: true });
 
       const safeBook = String(body.bookTitle || '未命名书籍')
         .replace(/^[《]|[》]$/g, '')
         .replace(/[\\/:*?"<>|]/g, '')
         .trim();
 
+      const bookFolderDir = path.join(target.archiveBaseDir, safeBook);
+      await fsp.mkdir(bookFolderDir, { recursive: true });
+
+      const wereadRawLink = findExistingWereadRawLink(target, safeBook);
+      const slotReplacement = wereadRawLink
+        ? ` · [[${wereadRawLink}|微信读书原书划线档]]`
+        : '';
+
       const savedFiles = [];
+      let noteFilePath = '';
+      let canvasFilePath = '';
+      let essayFilePath = '';
+
       if (body.canvasJson) {
-        const canvasFile = path.join(expandedDir, `${safeBook}-思维导图.canvas`);
-        await fsp.writeFile(canvasFile, String(body.canvasJson), 'utf8');
-        savedFiles.push(canvasFile);
+        canvasFilePath = path.join(bookFolderDir, `${safeBook}-思维导图.canvas`);
+        await fsp.writeFile(canvasFilePath, String(body.canvasJson), 'utf8');
+        savedFiles.push(path.basename(canvasFilePath));
       }
+
       if (body.markdownContent) {
-        const mdFile = path.join(expandedDir, `${safeBook}-读书笔记.md`);
-        await fsp.writeFile(mdFile, String(body.markdownContent), 'utf8');
-        savedFiles.push(mdFile);
+        noteFilePath = path.join(bookFolderDir, `${safeBook}-读书笔记.md`);
+        const finalNoteMd = String(body.markdownContent).replaceAll(
+          '<!-- WEREAD_RAW_LINK_SLOT -->',
+          slotReplacement
+        );
+        await fsp.writeFile(noteFilePath, finalNoteMd, 'utf8');
+        savedFiles.push(path.basename(noteFilePath));
       }
+
+      if (body.essayMarkdownContent) {
+        essayFilePath = path.join(bookFolderDir, `${safeBook}-读后感.md`);
+        const finalEssayMd = String(body.essayMarkdownContent).replaceAll(
+          '<!-- WEREAD_RAW_LINK_SLOT -->',
+          slotReplacement
+        );
+        await fsp.writeFile(essayFilePath, finalEssayMd, 'utf8');
+        savedFiles.push(path.basename(essayFilePath));
+      }
+
+      const mocFilePath = await upsertObsidianMocIndex(target, {
+        bookId: body.bookId || safeBook,
+        safeBook,
+        author: body.author || '',
+        genreLabel: body.genreLabel || '',
+        finishedDate: body.finishedDate || '',
+        summaryLine: body.summaryLine || '',
+        hasNotes: Boolean(noteFilePath),
+        hasCanvas: Boolean(canvasFilePath),
+        hasEssay: Boolean(essayFilePath),
+        wereadRawLink,
+      });
+
+      const primaryOpenPath = noteFilePath || essayFilePath || canvasFilePath || mocFilePath;
+      const toObsidianUri = (p) => (p ? `obsidian://open?path=${encodeURIComponent(p)}` : '');
 
       sendJson(res, 200, {
         ok: true,
-        dir: expandedDir,
+        dir: maskHomePath(bookFolderDir),
+        vaultLabel: target.vaultLabel,
         files: savedFiles,
+        hasWereadLinked: Boolean(wereadRawLink),
+        wereadRawLink,
+        openPrimaryUri: toObsidianUri(primaryOpenPath),
+        openNoteUri: toObsidianUri(noteFilePath),
+        openCanvasUri: toObsidianUri(canvasFilePath),
+        openEssayUri: toObsidianUri(essayFilePath),
+        openMocUri: toObsidianUri(mocFilePath),
       });
       return;
     }

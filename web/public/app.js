@@ -5,6 +5,7 @@ import {
   createMindmapController,
   buildObsidianJsonCanvas,
   buildObsidianMarkdown,
+  buildObsidianEssayMarkdown,
 } from '/mindmap.js';
 
 const STORAGE_SESSIONS_KEY = 'weread_reflection_sessions_v1';
@@ -23,6 +24,7 @@ const state = {
     llmModel: 'gpt-4o',
     authorName: '掩卷札记',
     obsidianVaultDir: '',
+    obsidianStatus: null,
   },
   finishedBooks: [],
   activeBook: null,
@@ -93,6 +95,38 @@ function showToast(msg) {
   el.textContent = msg;
   container.appendChild(el);
   setTimeout(() => el.remove(), 2600);
+}
+
+function showObsidianArchiveToast(res) {
+  const container = $('toastContainer');
+  const el = document.createElement('div');
+  el.className = 'toast-action-card';
+  const linkedNote = res.hasWereadLinked ? ' · 已双链微信读书源档' : '';
+  const summaryText = `已归档至 ${res.vaultLabel || 'Obsidian'}${linkedNote}`;
+
+  const links = [];
+  if (res.openPrimaryUri) {
+    links.push(
+      `<a class="toast-deep-link" href="${escapeHtml(res.openPrimaryUri)}">在 Obsidian 打开</a>`
+    );
+  }
+  if (res.openCanvasUri) {
+    links.push(
+      `<a class="toast-deep-link secondary" href="${escapeHtml(res.openCanvasUri)}">导图白板</a>`
+    );
+  }
+  if (res.openMocUri) {
+    links.push(
+      `<a class="toast-deep-link secondary" href="${escapeHtml(res.openMocUri)}">书单总索引</a>`
+    );
+  }
+
+  el.innerHTML = `
+    <span>${escapeHtml(summaryText)}</span>
+    <span class="toast-action-links">${links.join('')}</span>
+  `;
+  container.appendChild(el);
+  setTimeout(() => el.remove(), 8000);
 }
 
 function escapeHtml(str) {
@@ -265,9 +299,19 @@ function renderApiKeyStatus() {
     dot.classList.remove('online');
     txt.textContent = '配置 Key';
   }
-  const vaultBtn = $('saveToVaultBtn');
-  if (vaultBtn) {
-    vaultBtn.classList.toggle('hidden', !Boolean(state.config.obsidianVaultDir));
+
+  const obs = state.config.obsidianStatus;
+  const hint = $('obsidianDetectHint');
+  if (hint) {
+    if (obs?.ready) {
+      const modeTag = obs.isAutoDetected ? '已自动识别主力库' : '当前自定义归档目录';
+      const wrTag = obs.hasWereadPlugin ? ' · 已联动「微信读书」目录自动双链' : '';
+      hint.className = 'field-hint ok';
+      hint.textContent = `✓ ${modeTag}：${obs.archiveDirMasked}${wrTag}`;
+    } else {
+      hint.className = 'field-hint';
+      hint.textContent = '未检测到本机默认 Obsidian 库，可手动填入你的 Vault 文件夹路径';
+    }
   }
 }
 
@@ -1563,13 +1607,10 @@ function bindEvents() {
     showToast('已复制全书读书笔记 Markdown');
   });
 
-  const getObsidianExportContext = () => {
+  const buildBookMetaContext = () => {
     const session = getActiveSession();
-    const notes = session?.bookNotes;
-    if (!notes?.notesMarkdown && !notes?.mindmapMarkdown) {
-      showToast('请先生成读书笔记');
-      return null;
-    }
+    const notes = session?.bookNotes || null;
+    const reflection = session?.reflection || null;
     const bookMeta = {
       ...(state.activeBook || {}),
       ...(state.activePrep?.info || {}),
@@ -1584,7 +1625,16 @@ function bindEvents() {
       .replace(/^[《]|[》]$/g, '')
       .replace(/[\\/:*?"<>|]/g, '')
       .trim();
-    return { session, notes, bookMeta, shelfTitles, tree, bookName };
+    return { session, notes, reflection, bookMeta, shelfTitles, tree, bookName };
+  };
+
+  const getObsidianExportContext = () => {
+    const ctx = buildBookMetaContext();
+    if (!ctx.notes?.notesMarkdown && !ctx.notes?.mindmapMarkdown) {
+      showToast('请先生成读书笔记');
+      return null;
+    }
+    return ctx;
   };
 
   $('exportCanvasBtn').addEventListener('click', () => {
@@ -1612,7 +1662,8 @@ function bindEvents() {
     const md = buildObsidianMarkdown({
       bookMeta: ctx.bookMeta,
       notesObj: ctx.notes,
-      reflectionObj: ctx.session?.reflection || null,
+      reflectionObj: ctx.reflection,
+      prepHighlights: state.activePrep,
       tree: ctx.tree,
       shelfTitles: ctx.shelfTitles,
       includeCanvasEmbed: false,
@@ -1627,41 +1678,104 @@ function bindEvents() {
     showToast('已导出含属性、Callout、双链与 Mermaid 导图的 Obsidian .md 笔记');
   });
 
-  $('saveToVaultBtn').addEventListener('click', async () => {
-    const ctx = getObsidianExportContext();
-    if (!ctx) return;
-    const btn = $('saveToVaultBtn');
-    btn.disabled = true;
+  const handleArchiveToObsidian = async () => {
+    if (!state.activeBook) {
+      showToast('请先选择一本已读完的书');
+      return;
+    }
+    const ctx = buildBookMetaContext();
+    const hasNotes = Boolean(ctx.notes?.notesMarkdown || ctx.notes?.mindmapMarkdown);
+    const hasEssay = Boolean(ctx.reflection?.essayMarkdown);
+    if (!hasNotes && !hasEssay) {
+      showToast('请先生成「读书笔记」或「读后感」后再一键归档至 Obsidian');
+      return;
+    }
+    if (state.config.obsidianStatus && !state.config.obsidianStatus.ready) {
+      openSettings();
+      $('obsidianVaultInput')?.focus();
+      showToast('请先指定你的本地 Obsidian 知识库文件夹');
+      return;
+    }
+
+    const archiveBtns = [
+      $('globalArchiveObsidianBtn'),
+      $('saveToVaultBtn'),
+      $('archiveFromEssayBtn'),
+    ].filter(Boolean);
+    archiveBtns.forEach((b) => {
+      b.disabled = true;
+    });
+    const prevTopLabel = $('globalArchiveBtnText')?.textContent || '归档 Obsidian';
+    if ($('globalArchiveBtnText')) $('globalArchiveBtnText').textContent = '归档中…';
+
     try {
-      const canvasJson = buildObsidianJsonCanvas(
-        ctx.tree,
-        ctx.bookMeta,
-        ctx.notes,
-        ctx.shelfTitles
-      );
-      const markdownContent = buildObsidianMarkdown({
-        bookMeta: ctx.bookMeta,
-        notesObj: ctx.notes,
-        reflectionObj: ctx.session?.reflection || null,
-        tree: ctx.tree,
-        shelfTitles: ctx.shelfTitles,
-        includeCanvasEmbed: true,
-      });
-      const res = await apiFetch('/api/save-obsidian', {
+      const noteFileBase = `${ctx.bookName}-读书笔记`;
+      const canvasFileBase = `${ctx.bookName}-思维导图.canvas`;
+      const essayFileBase = `${ctx.bookName}-读后感`;
+
+      const canvasJson = hasNotes
+        ? buildObsidianJsonCanvas(ctx.tree, ctx.bookMeta, ctx.notes || {}, ctx.shelfTitles, {
+            linkNoteName: noteFileBase,
+            linkEssayName: hasEssay ? essayFileBase : '',
+          })
+        : '';
+
+      const markdownContent = hasNotes
+        ? buildObsidianMarkdown({
+            bookMeta: ctx.bookMeta,
+            notesObj: ctx.notes || {},
+            reflectionObj: ctx.reflection,
+            prepHighlights: state.activePrep,
+            tree: ctx.tree,
+            shelfTitles: ctx.shelfTitles,
+            includeCanvasEmbed: true,
+            separateEssayLink: hasEssay ? essayFileBase : '',
+            mocLink: '深读归档书单',
+          })
+        : '';
+
+      const essayMarkdownContent = hasEssay
+        ? buildObsidianEssayMarkdown({
+            bookMeta: ctx.bookMeta,
+            reflectionObj: {
+              ...ctx.reflection,
+              momentsCopy: getCurrentMomentsCopyText() || ctx.reflection.momentsCopy,
+            },
+            shelfTitles: ctx.shelfTitles,
+            noteLink: hasNotes ? noteFileBase : '',
+            canvasLink: hasNotes ? canvasFileBase : '',
+            mocLink: '深读归档书单',
+          })
+        : '';
+
+      const res = await apiFetch('/api/archive-obsidian', {
         method: 'POST',
         body: JSON.stringify({
+          bookId: ctx.bookMeta.bookId || '',
           bookTitle: ctx.bookName,
+          author: ctx.bookMeta.author || '',
+          genreLabel: ctx.bookMeta.genreLabel || '',
+          finishedDate: ctx.bookMeta.finishedDate || '',
+          summaryLine: ctx.notes?.oneLiner || ctx.reflection?.momentsTitle || '',
           canvasJson,
           markdownContent,
+          essayMarkdownContent,
         }),
       });
-      showToast(`已同时写入 .canvas 白板与 .md 笔记至 ${res.dir}`);
+      showObsidianArchiveToast(res);
     } catch (err) {
       showToast(err.message);
     } finally {
-      btn.disabled = false;
+      archiveBtns.forEach((b) => {
+        b.disabled = false;
+      });
+      if ($('globalArchiveBtnText')) $('globalArchiveBtnText').textContent = prevTopLabel;
     }
-  });
+  };
+
+  $('globalArchiveObsidianBtn').addEventListener('click', handleArchiveToObsidian);
+  $('saveToVaultBtn').addEventListener('click', handleArchiveToObsidian);
+  $('archiveFromEssayBtn').addEventListener('click', handleArchiveToObsidian);
 
   // Essay edit, copy, export
   $('toggleEssayEditBtn').addEventListener('click', () => {
@@ -1725,6 +1839,7 @@ function bindEvents() {
     $('wereadKeyInput').value = state.config.wereadApiKey || '';
     $('authorSigInput').value = normalizeAuthorSig(state.config.authorName);
     $('obsidianVaultInput').value = state.config.obsidianVaultDir || '';
+    renderApiKeyStatus();
     $('llmModeSelect').value = state.config.llmMode || 'claude-cli';
     $('llmBaseUrlInput').value = state.config.llmBaseUrl || 'https://api.openai.com/v1';
     $('llmModelInput').value = state.config.llmModel || 'gpt-4o';

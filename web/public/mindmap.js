@@ -560,7 +560,13 @@ export function injectObsidianWikilinks(text, currentBookTitle, shelfTitles = []
   return out;
 }
 
-export function buildObsidianJsonCanvas(tree, bookMeta = {}, notesObj = {}, shelfTitles = []) {
+export function buildObsidianJsonCanvas(
+  tree,
+  bookMeta = {},
+  notesObj = {},
+  shelfTitles = [],
+  options = {}
+) {
   const usedIds = new Set();
   const nodes = [];
   const edges = [];
@@ -571,13 +577,21 @@ export function buildObsidianJsonCanvas(tree, bookMeta = {}, notesObj = {}, shel
 
   function measureCanvasSubtree(n) {
     const isRoot = n.depth === 0;
-    const width = isRoot ? 320 : n.depth === 1 ? 230 : 260;
+    const width = isRoot ? 340 : n.depth === 1 ? 230 : 260;
+    const navLinks = [];
+    if (isRoot && options.linkNoteName) {
+      navLinks.push(`[[${options.linkNoteName}|全书读书笔记]]`);
+    }
+    if (isRoot && options.linkEssayName) {
+      navLinks.push(`[[${options.linkEssayName}|个人读后感]]`);
+    }
+    const navSuffix = navLinks.length ? `\n\n${navLinks.join(' · ')}` : '';
     const textBody = isRoot
-      ? `# ${n.label}\n\n${notesObj.oneLiner ? notesObj.oneLiner.slice(0, 95) : `${bookMeta.author || ''} 著`}`
+      ? `# ${n.label}\n\n${notesObj.oneLiner ? notesObj.oneLiner.slice(0, 95) : `${bookMeta.author || ''} 著`}${navSuffix}`
       : n.depth === 1
         ? `### ${n.label}`
         : injectObsidianWikilinks(n.label, bookMeta.title, shelfTitles);
-    const height = isRoot ? 160 : textBody.length > 18 ? 90 : 72;
+    const height = isRoot ? (navSuffix ? 190 : 160) : textBody.length > 18 ? 90 : 72;
 
     const kids = n.children.map(measureCanvasSubtree);
     let spanH = height;
@@ -672,38 +686,67 @@ export function buildObsidianMarkdown({
   bookMeta = {},
   notesObj = {},
   reflectionObj = null,
+  prepHighlights = null,
   tree,
   shelfTitles = [],
   includeCanvasEmbed = false,
+  separateEssayLink = '',
+  wereadRawLink = '',
+  mocLink = '',
 }) {
   const cleanTitle = String(bookMeta.title || '读书笔记')
     .replace(/^[《]|[》]$/g, '')
     .replace(/[\\/:*?"<>|]/g, '')
     .trim();
-  const finishDate = bookMeta.finishedDate || new Date().toISOString().slice(0, 10);
+  const today = new Date().toISOString().slice(0, 10);
+  const finishDate = bookMeta.finishedDate || today;
   const genreTag = bookMeta.genreLabel || '深读札记';
+  const coverUrl = String(bookMeta.cover || '').startsWith('http') ? bookMeta.cover : '';
 
-  const fm = [
+  const fmLines = [
     '---',
+    'doc_type: reading-reflection-notes',
+    bookMeta.bookId ? `bookId: "${String(bookMeta.bookId).replace(/"/g, '\\"')}"` : '',
     `title: "${cleanTitle.replace(/"/g, '\\"')}"`,
     `author: "${String(bookMeta.author || '').replace(/"/g, '\\"')}"`,
+    coverUrl ? `cover: "${coverUrl}"` : '',
     `category: "${String(bookMeta.category || genreTag).replace(/"/g, '\\"')}"`,
+    `genre: "${genreTag}"`,
+    bookMeta.ratingPercent ? `rating: "${bookMeta.ratingPercent}"` : '',
     `finished_date: ${finishDate}`,
-    `status: 已读完`,
+    `archived_date: ${today}`,
+    'status: 已读完',
     'tags:',
     '  - 读书笔记',
     '  - 微信读书',
     `  - ${genreTag}`,
     '---',
     '',
-  ].join('\n');
+  ].filter(Boolean);
+
+  const hubLinks = [];
+  if (mocLink) hubLinks.push(`[[${mocLink}|深读归档书单]]`);
+  if (includeCanvasEmbed) hubLinks.push(`[[${cleanTitle}-思维导图.canvas|思维导图白板]]`);
+  if (separateEssayLink) hubLinks.push(`[[${separateEssayLink}|第一人称读后感]]`);
+  if (wereadRawLink) hubLinks.push(`[[${wereadRawLink}|微信读书原书划线档]]`);
+  const slotToken = !wereadRawLink && includeCanvasEmbed ? '<!-- WEREAD_RAW_LINK_SLOT -->' : '';
+  const hubLine =
+    hubLinks.length || slotToken
+      ? `> - **关联知识节点**：${hubLinks.join(' · ')}${slotToken}`
+      : '';
 
   const calloutLines = ['> [!abstract] 三十秒全书速览'];
+  if (coverUrl) {
+    calloutLines.push(`> - ![${cleanTitle}|140](${coverUrl})`);
+  }
   if (notesObj.coreQuestion) {
     calloutLines.push(`> - **核心追问**：${notesObj.coreQuestion}`);
   }
   if (notesObj.oneLiner) {
     calloutLines.push(`> - **一句话底牌**：${notesObj.oneLiner}`);
+  }
+  if (hubLine) {
+    calloutLines.push(hubLine);
   }
 
   const mermaidSection = tree
@@ -717,19 +760,115 @@ export function buildObsidianMarkdown({
     ? `\n## 思维导图白板\n\n![[${cleanTitle}-思维导图.canvas]]\n`
     : '';
 
-  const linkedNotesBody = injectObsidianWikilinks(
-    notesObj.notesMarkdown || '',
+  const linkedNotesBody = notesObj.notesMarkdown
+    ? injectObsidianWikilinks(notesObj.notesMarkdown, cleanTitle, shelfTitles)
+    : '*（暂未生成全书结构化笔记，可在深读工作台中一键补充生成后再次归档更新）*';
+
+  let highlightsAppendix = '';
+  const myThoughts = prepHighlights?.myThoughts || [];
+  const myHl = prepHighlights?.myHighlights || [];
+  const popHl = (prepHighlights?.popularHighlights || []).slice(0, 6);
+  if (myThoughts.length || myHl.length || popHl.length) {
+    const hlLines = ['\n> [!quote]- 原书精选划线与阅读批注'];
+    for (const t of myThoughts.slice(0, 8)) {
+      hlLines.push(
+        `> - **我的想法**${t.chapter ? `（${t.chapter}）` : ''}：${t.content}${
+          t.abstract ? ` —— *“${t.abstract}”*` : ''
+        }`
+      );
+    }
+    for (const m of myHl.slice(0, 8)) {
+      hlLines.push(`> - **我的划线**${m.chapter ? `（${m.chapter}）` : ''}：“${m.text}”`);
+    }
+    for (const p of popHl) {
+      hlLines.push(
+        `> - **${p.count} 人划线**${p.chapter ? `（${p.chapter}）` : ''}：“${p.text}”`
+      );
+    }
+    highlightsAppendix = `${hlLines.join('\n')}\n`;
+  }
+
+  const reflectionAppendix =
+    !separateEssayLink && reflectionObj?.essayMarkdown
+      ? `\n---\n\n## 附：我的第一人称读后感\n\n### ${reflectionObj.essayTitle || ''}\n\n${injectObsidianWikilinks(
+          reflectionObj.essayMarkdown,
+          cleanTitle,
+          shelfTitles
+        )}\n`
+      : '';
+
+  return `${fmLines.join('\n')}\n# 《${cleanTitle}》读书笔记\n\n${calloutLines.join('\n')}\n${canvasEmbedLine}${mermaidSection}\n${linkedNotesBody}\n${highlightsAppendix}${reflectionAppendix}`;
+}
+
+export function buildObsidianEssayMarkdown({
+  bookMeta = {},
+  reflectionObj = {},
+  shelfTitles = [],
+  noteLink = '',
+  canvasLink = '',
+  wereadRawLink = '',
+  mocLink = '',
+}) {
+  const cleanTitle = String(bookMeta.title || '读后感')
+    .replace(/^[《]|[》]$/g, '')
+    .replace(/[\\/:*?"<>|]/g, '')
+    .trim();
+  const today = new Date().toISOString().slice(0, 10);
+  const finishDate = bookMeta.finishedDate || today;
+  const genreTag = bookMeta.genreLabel || '深读札记';
+  const coverUrl = String(bookMeta.cover || '').startsWith('http') ? bookMeta.cover : '';
+
+  const fmLines = [
+    '---',
+    'doc_type: reading-reflection-essay',
+    bookMeta.bookId ? `bookId: "${String(bookMeta.bookId).replace(/"/g, '\\"')}"` : '',
+    `title: "${(reflectionObj.essayTitle || `读《${cleanTitle}》`).replace(/"/g, '\\"')}"`,
+    `book: "${cleanTitle.replace(/"/g, '\\"')}"`,
+    `author: "${String(bookMeta.author || '').replace(/"/g, '\\"')}"`,
+    coverUrl ? `cover: "${coverUrl}"` : '',
+    `genre: "${genreTag}"`,
+    `recommend: "${String(reflectionObj.recommendBadge || '强烈推荐').replace(/"/g, '\\"')}"`,
+    `finished_date: ${finishDate}`,
+    `archived_date: ${today}`,
+    'tags:',
+    '  - 读后感',
+    '  - 微信读书',
+    `  - ${genreTag}`,
+    '---',
+    '',
+  ].filter(Boolean);
+
+  const navLinks = [];
+  if (mocLink) navLinks.push(`[[${mocLink}|深读归档书单]]`);
+  if (noteLink) navLinks.push(`[[${noteLink}|记忆唤醒读书笔记]]`);
+  if (canvasLink) navLinks.push(`[[${canvasLink}|思维导图白板]]`);
+  if (wereadRawLink) navLinks.push(`[[${wereadRawLink}|微信读书原书划线档]]`);
+  const essaySlot = !wereadRawLink && noteLink ? '<!-- WEREAD_RAW_LINK_SLOT -->' : '';
+
+  const momentsCallout = ['> [!tip] 朋友圈推书短评与适读画像'];
+  if (reflectionObj.momentsTitle) {
+    momentsCallout.push(`> **${reflectionObj.momentsTitle}**`);
+  }
+  if (reflectionObj.momentsCopy) {
+    for (const p of String(reflectionObj.momentsCopy).split(/\n+/).filter(Boolean)) {
+      momentsCallout.push(`> ${p.trim()}`);
+    }
+  }
+  if (reflectionObj.momentsQuote) {
+    momentsCallout.push(`> \n> *摘录：“${reflectionObj.momentsQuote}”*`);
+  }
+  if (reflectionObj.targetReaders) {
+    momentsCallout.push(`> - **推荐给**：${reflectionObj.targetReaders}`);
+  }
+  if (navLinks.length || essaySlot) {
+    momentsCallout.push(`> - **关联知识节点**：${navLinks.join(' · ')}${essaySlot}`);
+  }
+
+  const body = injectObsidianWikilinks(
+    reflectionObj.essayMarkdown || '',
     cleanTitle,
     shelfTitles
   );
 
-  const reflectionAppendix = reflectionObj?.essayMarkdown
-    ? `\n---\n\n## 附：我的第一人称读后感\n\n### ${reflectionObj.essayTitle || ''}\n\n${injectObsidianWikilinks(
-        reflectionObj.essayMarkdown,
-        cleanTitle,
-        shelfTitles
-      )}\n`
-    : '';
-
-  return `${fm}# 《${cleanTitle}》读书笔记\n\n${calloutLines.join('\n')}\n${canvasEmbedLine}${mermaidSection}\n${linkedNotesBody}\n${reflectionAppendix}`;
+  return `${fmLines.join('\n')}\n# ${reflectionObj.essayTitle || `读《${cleanTitle}》`}\n\n${momentsCallout.join('\n')}\n\n${body}\n`;
 }

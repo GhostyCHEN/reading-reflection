@@ -34,6 +34,30 @@
           </button>
         </div>
 
+        <button
+          type="button"
+          id="globalArchiveObsidianBtn"
+          class="btn btn-soft"
+          title="将当前书籍的读书笔记、思维导图白板(.canvas)与读后感一键归档至本机主力 Obsidian 知识库"
+        >
+          <svg class="icon" viewBox="0 0 20 20" fill="none" aria-hidden="true">
+            <path
+              d="M10.6 2.6L15.7 6.2C16.1 6.5 16.4 7 16.3 7.5L15.1 15.1C15 15.6 14.6 16 14.1 16.2L9.8 17.5C9.4 17.6 8.9 17.5 8.5 17.2L4.3 13.7C3.9 13.4 3.7 12.9 3.8 12.4L5.1 5.4C5.2 4.9 5.5 4.5 6 4.3L9.3 2.5C9.7 2.3 10.2 2.3 10.6 2.6Z"
+              stroke="currentColor"
+              stroke-width="1.55"
+              stroke-linejoin="round"
+            />
+            <path
+              d="M9.6 2.5L7.9 8.8L14.5 15.9M7.9 8.8L3.9 12.8"
+              stroke="currentColor"
+              stroke-width="1.35"
+              stroke-linecap="round"
+              stroke-linejoin="round"
+            />
+          </svg>
+          <span id="globalArchiveBtnText">归档 Obsidian</span>
+        </button>
+
         <button type="button" id="openShelfBtn" class="btn btn-ghost">
           <svg class="icon" viewBox="0 0 20 20" fill="none" aria-hidden="true">
             <path d="M4 5.5H16M4 10H16M4 14.5H11" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" />
@@ -167,14 +191,14 @@
             </div>
             <div class="toolbar-right">
               <button type="button" id="copyNotesBtn" class="btn btn-ghost" title="复制笔记 Markdown">复制</button>
-              <button type="button" id="exportCanvasBtn" class="btn btn-ghost" title="导出 Obsidian 原生 JSON Canvas 白板（免插件双击即开）">
-                导出 .canvas
+              <button type="button" id="exportCanvasBtn" class="btn btn-ghost" title="下载 Obsidian 原生 JSON Canvas 白板文件">
+                .canvas
               </button>
-              <button type="button" id="exportObsidianMdBtn" class="btn btn-primary" title="导出含 YAML 属性、Callout 摘要、双链与原生 Mermaid 导图的 Obsidian 笔记">
-                Obsidian .md
+              <button type="button" id="exportObsidianMdBtn" class="btn btn-ghost" title="下载含 YAML 属性、Callout、双链与原生 Mermaid 导图的 .md 文件">
+                导出 .md
               </button>
-              <button type="button" id="saveToVaultBtn" class="btn btn-soft hidden" title="一键同时写入 .canvas 白板与 .md 笔记至本地 Obsidian 目录">
-                直存笔记库
+              <button type="button" id="saveToVaultBtn" class="btn btn-primary" title="一键归档全套笔记、.canvas 导图白板、读后感与 MOC 索引至本机主力 Obsidian 库">
+                归档 Obsidian
               </button>
             </div>
           </div>
@@ -265,7 +289,10 @@
             </div>
             <div class="toolbar-right">
               <button type="button" id="copyEssayBtn" class="btn btn-ghost">复制全文</button>
-              <button type="button" id="exportMdBtn" class="btn btn-primary">导出 .md</button>
+              <button type="button" id="exportMdBtn" class="btn btn-ghost">导出 .md</button>
+              <button type="button" id="archiveFromEssayBtn" class="btn btn-primary" title="一键归档读后感、读书笔记与导图白板至主力 Obsidian 库">
+                归档 Obsidian
+              </button>
             </div>
           </div>
 
@@ -353,13 +380,14 @@
         </label>
 
         <label class="form-field">
-          <span>Obsidian 笔记库本地目录（可选 · 开启一键直存 <code>.canvas</code> 与 <code>.md</code>）</span>
+          <span>主力知识库 Obsidian 归档目录（自动识别本机库，留空即用默认）</span>
           <input
             type="text"
             id="obsidianVaultInput"
             class="input"
-            placeholder="例如：~/Documents/Obsidian/读书笔记（留空则直接下载）"
+            placeholder="留空自动归档至本机主力 Obsidian 库 / 读书笔记"
           />
+          <small id="obsidianDetectHint" class="field-hint">正在检测本机 Obsidian 知识库…</small>
         </label>
 
         <label class="form-field">

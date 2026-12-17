@@ -111,8 +111,15 @@ description: >-
      - 严格遵循 [references/book-notes-framework.md](references/book-notes-framework.md) 的五段式线索唤醒结构：**① 30 秒全书速览（核心追问 + 一句话底牌）** → **② 全书脉络与逻辑骨架（3~4 幕演进链，拒绝机械抄目录）** → **③ 关键人物 / 核心概念速查** → **④ 4~6 个高光记忆锚点（具象名场面/反常识案例，一眼唤醒全书血肉）** → **⑤ 原书金句 & 我的掩卷批注**；
      - 同时支持提炼**「每节点 ≤16 字」的三层短词化思维导图树**（方案/方法书自动按 `破除误区 → 底层原理 → Do/Don't 执行方案` 展开），并支持导出为 **Obsidian 原生 `.canvas` 白板** 与 **Obsidian 双链 `.md` 笔记**。
 
-3. **打磨与落盘（可选）**：
-   - 询问用户是否有哪句语气想更犀利或更克制一点，或是否需要保存为本地 Markdown 笔记文件。
+3. **一键归档至主力知识库 Obsidian（开箱自动探测 · 零插件 · 原生双链）**：
+   - 当用户说「归档到 Obsidian / 存进我的知识库」或在 Web 界面点击 **「归档 Obsidian」** 时：
+     1. **自动定位主力 Vault**：读取系统 `obsidian.json`（macOS 为 `~/Library/Application Support/obsidian/obsidian.json`，Windows 为 `%APPDATA%/obsidian/obsidian.json`，Linux 为 `~/.config/obsidian/obsidian.json`）选取当前打开或最近活跃的 Vault，优先落盘至库内已有的 `读书笔记/` 目录（按 `<归档目录>/<书名>/` 独立成夹）。
+     2. **与微信读书插件无冲突双向联动**：检测 Vault 内是否存在 `微信读书/<书名>.md`（由 `obsidian-weread-plugin` 自动同步的原始元数据与高亮划线文件）。**严禁直接覆盖该插件文件**，而是在归档笔记与读后感的 Callout 中自动注入 `[[微信读书/<书名>|微信读书原书划线档]]` 双向链接。
+     3. **原子化写入三件套 + 幂等更新总索引（MOC）**：
+        - `<书名>/<书名>-读书笔记.md`（含 Dataview / Bases 兼容 YAML 属性、封面与 30 秒速览 Callout、`![[<书名>-思维导图.canvas]]` 内嵌白板、可折叠原生 `mermaid` `mindmap`、五段式记忆唤醒正文、精选划线折叠框与跨书自动 `[[双链]]`）；
+        - `<书名>/<书名>-思维导图.canvas`（严格遵循 JSON Canvas 1.0 规范，根节点内置返回笔记与读后感的双链入口）；
+        - `<书名>/<书名>-读后感.md`（含朋友圈推书短评 Callout 与第一人称完整随笔）；
+        - 自动幂等更新 `<归档目录>/深读归档书单.md`（MOC 总索引），并提供 `obsidian://open?path=...` 协议链接一键唤起桌面端打开。
 
 ---
 
