@@ -236,7 +236,10 @@ function renderShelfList() {
   listEl.innerHTML = books
     .map((b) => {
       const isActive = state.activeBook && state.activeBook.bookId === b.bookId;
-      const doneMark = state.sessions[b.bookId]?.reflection ? ' · 已成文' : '';
+      const hasOut =
+        state.sessions[b.bookId]?.reflection || state.sessions[b.bookId]?.bookNotes;
+      const doneMark = hasOut ? ' · 已沉淀' : '';
+      const genreTag = b.genreLabel ? `${escapeHtml(b.genreLabel)} · ` : '';
       return `
         <button type="button" class="shelf-card ${isActive ? 'active' : ''}" data-book-id="${escapeHtml(b.bookId)}" role="listitem">
           <div class="shelf-card-cover">
@@ -248,7 +251,7 @@ function renderShelfList() {
           </div>
           <div class="shelf-card-body">
             <p class="shelf-card-title">${escapeHtml(b.title)}</p>
-            <p class="shelf-card-sub">${escapeHtml(b.author)} · ${b.finishedDate ? `${escapeHtml(b.finishedDate)} 读完` : '已读完'}${doneMark}</p>
+            <p class="shelf-card-sub">${genreTag}${escapeHtml(b.author)} · ${b.finishedDate ? `${escapeHtml(b.finishedDate)} 读完` : '已读完'}${doneMark}</p>
           </div>
         </button>`;
     })
@@ -283,11 +286,27 @@ async function loadShelf(autoSelectFirst = true) {
   }
 }
 
+function getActiveGenre() {
+  const session = getActiveSession();
+  return (
+    session?.genreOverride ||
+    state.activePrep?.info?.genre ||
+    state.activeBook?.genre ||
+    'history-thought'
+  );
+}
+
+function syncGenreSelectUI() {
+  const sel = $('genreSelect');
+  if (sel) sel.value = getActiveGenre();
+}
+
 // Select Book & Silent Pre-Reading Research
 async function selectBook(bookMeta) {
   state.activeBook = bookMeta;
   state.activePrep = null;
   renderShelfList();
+  syncGenreSelectUI();
 
   $('stageBookTitle').textContent = bookMeta.title;
   $('stageBookSub').textContent = [
@@ -351,6 +370,7 @@ async function selectBook(bookMeta) {
 function renderBookHeaderPrep(prep) {
   const info = prep.info || {};
   const prog = prep.progress || {};
+  syncGenreSelectUI();
   const parts = [info.author];
   if (info.ratingPercent) parts.push(`推荐值 ${info.ratingPercent}`);
   if (prog.finishDate) parts.push(`${prog.finishDate} 读完`);
@@ -600,6 +620,7 @@ async function triggerCoReaderTurn() {
       {
         prep: state.activePrep || { info: state.activeBook },
         chatFocus: state.chatFocus,
+        genre: getActiveGenre(),
         messages: session.messages,
         otherFinishedBooks,
       },
@@ -697,6 +718,7 @@ async function handleSynthesize() {
       '/api/generate-reflection-stream',
       {
         prep: state.activePrep || { info: state.activeBook },
+        genre: getActiveGenre(),
         messages: session.messages,
         otherFinishedBooks,
       },
@@ -779,6 +801,7 @@ async function handleGenerateNotes() {
       '/api/generate-notes-stream',
       {
         prep: state.activePrep || { info: state.activeBook },
+        genre: getActiveGenre(),
         messages: session.messages,
         otherFinishedBooks,
       },
@@ -1329,6 +1352,32 @@ function bindEvents() {
     });
   });
 
+  // Genre circuit override selector
+  const GENRE_HINTS = {
+    'history-thought': '已切换为「历史社科」：聚焦因果演进与史观冷思考',
+    'fiction-narrative': '已切换为「文学叙事」：推书强制防剧透，读书笔记保留终局底牌',
+    'practical-method': '已切换为「实用科普」：读书笔记将生成 Do / Don\'t 行动清单',
+  };
+  $('genreSelect').addEventListener('change', async () => {
+    const chosen = $('genreSelect').value;
+    const session = getActiveSession();
+    if (session) {
+      session.genreOverride = chosen;
+      persistSessions();
+      const userTurnCount = session.messages.filter((m) => m.role === 'user').length;
+      if (state.activeBook && !state.isChatBusy && userTurnCount === 0) {
+        session.messages = [];
+        session.quickAnchors = [];
+        persistSessions();
+        renderChatStream();
+        showToast(GENRE_HINTS[chosen] || '已切换体裁策略');
+        await triggerCoReaderTurn();
+        return;
+      }
+    }
+    showToast(GENRE_HINTS[chosen] || '已切换体裁策略');
+  });
+
   // Highlights & restart chat
   $('toggleHighlightsBtn').addEventListener('click', () => {
     $('highlightsDrawer').classList.toggle('hidden');
@@ -1336,12 +1385,14 @@ function bindEvents() {
   $('restartChatBtn').addEventListener('click', async () => {
     if (!state.activeBook || state.isChatBusy) return;
     const bid = state.activeBook.bookId;
+    const prev = state.sessions[bid] || {};
     state.sessions[bid] = {
       messages: [],
       quickAnchors: [],
       readyToSynthesize: false,
-      reflection: state.sessions[bid]?.reflection || null,
-      bookNotes: state.sessions[bid]?.bookNotes || null,
+      genreOverride: prev.genreOverride || null,
+      reflection: prev.reflection || null,
+      bookNotes: prev.bookNotes || null,
     };
     persistSessions();
     renderChatStream();

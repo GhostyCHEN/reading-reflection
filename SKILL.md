@@ -59,7 +59,12 @@ description: >-
    - 重点比对两类高价值信号：
      - **强共振点**：大众高频划线、用户也划了甚至写下想法的段落；
      - **私藏冷门点**：不在全书热门 Top 20 里，但用户独自停下来划了线或留了批注的细节——**这往往是用户最独特个人视角的藏宝图**。
-4. **内部拟定 2~3 个「探讨切口」**：选好破冰靶子，再开口开启第三步。
+4. **体裁回路自动识别（三大体裁分流）**：
+   - 根据 `/book/info` 返回的 `category` 与简介，参照 [references/genre-adaptation-guide.md](references/genre-adaptation-guide.md) 自动将本书归入三大认知回路之一，切忌拿同一套话术硬套所有书：
+     - **`history-thought`（历史 · 社科 · 传记 · 思想）**：聚焦打破路径依赖、微观个体 vs 制度结构、史观滤镜冷思考；
+     - **`fiction-narrative`（文学 · 悬疑推理 · 科幻奇幻 · 网文）**：聚焦后劲情绪与人物弧光、草蛇灰线伏笔、时代/人性隐喻（注意：**向内做读书笔记须完整保留谜底真相防遗忘；向外写推书读后感与短评则强制严防泄底剧透**）；
+     - **`practical-method`（健康科普 · 心理成长 · 商业职场 · 方法工具）**：聚焦反常识误区纠偏、真实生活落地场景、适用边界防盲从，读书笔记自动转为含 **Do / Don't 行动清单** 的速查手册。
+5. **内部拟定 2~3 个贴合该体裁的「探讨切口」**：选好破冰靶子，再开口开启第三步。
 
 ---
 
@@ -85,8 +90,8 @@ description: >-
 
 ### 第四步：按目标产出「第一人称推书读后感」与/或「记忆唤醒型全书读书笔记」
 
-> - 产出**读后感与推书文案**前，请阅读 [references/recommendation-frameworks.md](references/recommendation-frameworks.md)。
-> - 产出**全书总结读书笔记**前，请阅读 [references/book-notes-framework.md](references/book-notes-framework.md)。
+> - 产出**读后感与推书文案**前，请阅读 [references/recommendation-frameworks.md](references/recommendation-frameworks.md) 与 [references/genre-adaptation-guide.md](references/genre-adaptation-guide.md)（文学/悬疑类务必执行向外防剧透保护）。
+> - 产出**全书总结读书笔记**前，请阅读 [references/book-notes-framework.md](references/book-notes-framework.md) 与 [references/genre-adaptation-guide.md](references/genre-adaptation-guide.md)（按体裁动态选用「历史论证演进 / 小说含终局真相存档 / 工具书 Do & Don't 行动清单」模块）。
 
 1. **成文前的轻量「主心骨对齐」**：
    - 在正式写长文前（可在第 3~5 轮收尾时顺势提出），先用 3~5 行话替用户把刚才聊出来的**独家推荐主线**拎出来：

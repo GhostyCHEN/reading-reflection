@@ -177,6 +177,83 @@ function formatDuration(sec) {
   return `${mins}分钟`;
 }
 
+const GENRE_PROFILES = {
+  'history-thought': {
+    id: 'history-thought',
+    label: '历史社科',
+    reflectionChatDirective:
+      '【当前体裁回路：历史 · 社科 · 传记 · 思想】探讨重点：抓书中打破了哪个教科书刻板印象或路径依赖、微观个体的偶然选择与宏观制度底色的张力，并适时引导用户冷眼审视作者是否存在史料剪裁、温情滤镜或立场偏爱。',
+    notesChatDirective:
+      '【当前体裁回路：历史 · 社科 · 传记 · 思想】盘书重点：帮用户搭出“核心历史/思想追问 + 3~4 幕因果演进链”，一起串起关键人物阵营、核心制度概念与最具画面感的历史现场切片。',
+    synthesisDirective:
+      '【体裁成文准则（历史社科）】：以打破常识路径依赖的具体切片破题，兼具横向跨书/跨历史参照与不盲从作者滤镜的清醒冷思考。',
+    notesStructureSpec: `- \`### 一、 全书脉络与演进骨架\`：将全书拆解为 3~4 幕环环相扣的历史/论证因果推进阶段，写清每幕核心事件/论点及其如何推导出下一幕。
+- \`### 二、 关键人物阵营 / 核心制度概念速查\`：列出 4~6 个核心人物阵营或关键制度/原创概念的精准定位，防日后遗忘。
+- \`### 三、 高光历史现场与反常识锚点\`：提炼 4~6 个最具画面感的史实切片或反常识细节（格式：\`- **【具象画面标签】**：细节还原 + 背后深意\`）。
+- \`### 四、 原书金句 & 史观冷思考批注\`：精选 2~3 句原书高赞划线（\`> “……”\`），随后列出第一人称（“我”）的读后冷思考与跨书关联。`,
+  },
+  'fiction-narrative': {
+    id: 'fiction-narrative',
+    label: '文学叙事',
+    reflectionChatDirective:
+      '【当前体裁回路：文学小说 · 悬疑推理 · 科幻奇幻】探讨重点：严禁用社科论文口吻问“作者中心论点是什么”！聚焦合上书最久久不散的后劲情绪、最让人意难平/拧巴的人物命运选择、草蛇灰线的叙事伏笔或设定巧思，以及故事照出的现实人性隐喻。',
+    notesChatDirective:
+      '【当前体裁回路：文学小说 · 悬疑推理 · 科幻奇幻】盘书重点：搭出全书“起承转合剧情主轴”，一起复盘关键人物关系动机、草蛇灰线的伏笔回收与终局真相底牌（向内做私人记忆笔记无需防剧透，帮用户把核心反转与结局锁进记忆）。',
+    synthesisDirective:
+      '【体裁成文铁律（文学/悬疑向外推书 · 强制防剧透）】：主长文与朋友圈短评均**绝对严禁泄露凶手身份、核心诡计反转底牌或角色终局生死**！重点渲染阅读时的沉浸张力、人物处境钩子与情感余味，把解谜与揭晓的惊喜完整留给被推荐的朋友。',
+    notesStructureSpec: `- \`### 一、 故事主线与命运起落（含终局底牌存档）\`：按起承转合梳理剧情骨架（注：读书笔记仅供用户自己日后唤醒记忆，**必须完整写明核心反转、谜底真相与终局走向**，防止半年后忘记结局）。
+- \`### 二、 核心人物谱系与弧光定位\`：列出 4~6 个关键角色的身份关系、执念动机与最终归宿，防日后混淆人名。
+- \`### 三、 名场面与草蛇灰线伏笔锚点\`：提炼 4~6 个最震撼的戏剧场景、精妙叙事诡计或前后呼应伏笔（格式：\`- **【名场面/伏笔标签】**：细节还原 + 叙事妙处\`）。
+- \`### 四、 原书金句 & 人性/时代余味批注\`：精选 2~3 句原书触动人心的句子（\`> “……”\`），随后列出第一人称（“我”）的读后余味与同母题作品联想。`,
+  },
+  'practical-method': {
+    id: 'practical-method',
+    label: '实用科普',
+    reflectionChatDirective:
+      '【当前体裁回路：健康科普 · 心理成长 · 商业职场 · 方法工具】探讨重点：抓书中戳破了哪个日常伪常识或旧习惯误区、结合用户当下真实生活/工作节奏哪一招最想立刻试试，以及哪些建议存在执行门槛或适用边界不可盲从。',
+    notesChatDirective:
+      '【当前体裁回路：健康科普 · 心理成长 · 商业职场 · 方法工具】盘书重点：搭出全书“常见误区破除 → 底层科学/商业机制 → 核心实操方法”骨架，一起梳理最关键的法则阈值与最值得留存为日常行动清单（Do / Don\'t）的要点。',
+    synthesisDirective:
+      '【体裁成文准则（实用科普/方法工具）】：从“以前一直踩的常见误区或真实生活痛点”切入，重点分享最受用的 1~2 个认知刷新点与实操启发，干脆利落、真诚克制，严禁成功学与鸡汤说教腔。',
+    notesStructureSpec: `- \`### 一、 颠覆旧认知的底层原理（Why）\`：拆解作者纠正的 3~4 个核心误区及其背后的科学/心理学/商业机制。
+- \`### 二、 核心方法论与关键指标速查\`：列出 3~5 个全书最核心的模型、黄金法则或量化阈值，方便日后 10 秒速查。
+- \`### 三、 可直接照做的行动清单（Do / Don't Checklist）\`：提炼 4~6 条具体到日常场景的实操指南（格式：\`- **【场景 · 建议做 / 别踩坑】**：具体可执行动作\`）。
+- \`### 四、 适用边界 & 我的落地批注\`：精选 1~2 句原书核心金句（\`> “……”\`），并注明该方法的前提条件/不适用边界以及“我”准备先落地的微习惯。`,
+  },
+};
+
+function detectBookGenre({ category = '', title = '', intro = '' } = {}) {
+  const cat = String(category);
+  const meta = `${title} ${intro.slice(0, 220)}`;
+  if (/小说|文学|推理|悬疑|科幻|奇幻|玄幻|仙侠|武侠|灵异|散文|诗歌|戏剧|影视|童书|青春|动漫/.test(cat)) {
+    return 'fiction-narrative';
+  }
+  if (/健康|医学|生活|百科|体育|运动|养生|饮食|心理|励志|自我|成长|职场|教育|学习|思维|科普|科学|技术|计算机|编程|经济|理财|管理|商业|金融|营销|工具/.test(cat)) {
+    if (/传记|纪实|历史/.test(cat) || (/传|往事|帝国|王朝/.test(title) && !/指南|手册|错误|方法|自愈|思维/.test(meta))) {
+      return 'history-thought';
+    }
+    return 'practical-method';
+  }
+  if (/历史|社科|社会|哲学|宗教|政治|军事|法律|文化|艺术|传记|纪实|国学|古籍|人类学/.test(cat)) {
+    return 'history-thought';
+  }
+  if (/自愈|健身|运动|低碳|饮食|指南|手册|方法|高效|习惯|攻略|实战/.test(meta)) {
+    return 'practical-method';
+  }
+  if (/案件|凶手|谋杀|侦探|修仙|诡秘|奇幻|恋人/.test(meta)) {
+    return 'fiction-narrative';
+  }
+  return 'history-thought';
+}
+
+function resolveGenreProfile(requestedGenre, prep) {
+  if (requestedGenre && GENRE_PROFILES[requestedGenre]) {
+    return GENRE_PROFILES[requestedGenre];
+  }
+  const detected = detectBookGenre(prep?.info || {});
+  return GENRE_PROFILES[detected] || GENRE_PROFILES['history-thought'];
+}
+
 async function callLLM(config, systemPrompt, userPrompt) {
   if (config.llmMode === 'openai-compatible' && config.llmApiKey) {
     const base = (config.llmBaseUrl || 'https://api.openai.com/v1').replace(/\/+$/, '');
@@ -871,17 +948,22 @@ const server = http.createServer(async (req, res) => {
         .filter((b) => Number(b.finishReading) === 1)
         .sort((a, b) => Number(b.readUpdateTime || 0) - Number(a.readUpdateTime || 0));
 
-      const finishedBooks = finishedRaw.map((b) => ({
-        bookId: String(b.bookId),
-        title: b.title || '未命名书籍',
-        author: b.author || '佚名',
-        cover: b.cover || '',
-        proxyCover: b.cover ? `/api/proxy-image?url=${encodeURIComponent(b.cover)}` : '',
-        category: b.category || '',
-        readUpdateTime: Number(b.readUpdateTime || 0),
-        finishedDate: formatTs(b.readUpdateTime),
-        readerLink: b.readerLink || b.deepLink || '',
-      }));
+      const finishedBooks = finishedRaw.map((b) => {
+        const genre = detectBookGenre({ category: b.category || '', title: b.title || '' });
+        return {
+          bookId: String(b.bookId),
+          title: b.title || '未命名书籍',
+          author: b.author || '佚名',
+          cover: b.cover || '',
+          proxyCover: b.cover ? `/api/proxy-image?url=${encodeURIComponent(b.cover)}` : '',
+          category: b.category || '',
+          genre,
+          genreLabel: GENRE_PROFILES[genre].label,
+          readUpdateTime: Number(b.readUpdateTime || 0),
+          finishedDate: formatTs(b.readUpdateTime),
+          readerLink: b.readerLink || b.deepLink || '',
+        };
+      });
 
       sendJson(res, 200, {
         totalShelfCount,
@@ -1044,18 +1126,28 @@ const server = http.createServer(async (req, res) => {
       const cover = infoRaw.cover || body.cover || '';
       const ratingNum = Number(infoRaw.newRating || 0);
       const bookProg = progRaw.book || {};
+      const resolvedTitle = infoRaw.title || body.title || '未命名书籍';
+      const resolvedCategory = infoRaw.category || body.category || '';
+      const resolvedIntro = infoRaw.intro || '';
+      const detectedGenre = detectBookGenre({
+        category: resolvedCategory,
+        title: resolvedTitle,
+        intro: resolvedIntro,
+      });
 
       sendJson(res, 200, {
         bookId,
         info: {
           bookId,
-          title: infoRaw.title || body.title || '未命名书籍',
+          title: resolvedTitle,
           author: infoRaw.author || body.author || '',
           translator: infoRaw.translator || '',
           cover,
           proxyCover: cover ? `/api/proxy-image?url=${encodeURIComponent(cover)}` : '',
-          intro: infoRaw.intro || '',
-          category: infoRaw.category || body.category || '',
+          intro: resolvedIntro,
+          category: resolvedCategory,
+          genre: detectedGenre,
+          genreLabel: GENRE_PROFILES[detectedGenre].label,
           publisher: infoRaw.publisher || '',
           wordCount: Number(infoRaw.wordCount || 0),
           ratingPercent: ratingNum ? `${(ratingNum / 10).toFixed(1)}%` : '',
@@ -1083,13 +1175,18 @@ const server = http.createServer(async (req, res) => {
       const cfg = await loadConfig();
       const prep = body.prep || {};
       const chatFocus = body.chatFocus === 'notes' ? 'notes' : 'reflection';
+      const genreProfile = resolveGenreProfile(body.genre, prep);
       const messages = Array.isArray(body.messages) ? body.messages : [];
       const otherFinishedBooks = Array.isArray(body.otherFinishedBooks)
         ? body.otherFinishedBooks
         : [];
 
       const prepBlock = buildPrepSummaryForPrompt(prep, otherFinishedBooks);
-      let userPrompt = `以下是你在开口前已经静默掌握的【书籍深度备课资料】:\n${prepBlock}\n\n`;
+      const genreGuide =
+        chatFocus === 'notes'
+          ? genreProfile.notesChatDirective
+          : genreProfile.reflectionChatDirective;
+      let userPrompt = `以下是你在开口前已经静默掌握的【书籍深度备课资料】:\n${prepBlock}\n\n${genreGuide}\n\n`;
 
       if (chatFocus === 'notes') {
         if (messages.length === 0) {
@@ -1211,6 +1308,7 @@ const server = http.createServer(async (req, res) => {
       const body = await readJsonBody(req);
       const cfg = await loadConfig();
       const prep = body.prep || {};
+      const genreProfile = resolveGenreProfile(body.genre, prep);
       const messages = Array.isArray(body.messages) ? body.messages : [];
       const otherFinishedBooks = Array.isArray(body.otherFinishedBooks)
         ? body.otherFinishedBooks
@@ -1224,7 +1322,7 @@ const server = http.createServer(async (req, res) => {
         : '（用户希望直接基于本书核心张力与冷思考生成第一人称推荐向读后感初稿）';
 
       const extraSteer = body.steer ? `\n【用户额外润色要求】：${body.steer}\n` : '';
-      const userPrompt = `【书籍深度备课资料】\n${prepBlock}\n\n【探讨共创对话全记录】\n${transcript}${extraSteer}\n\n请严格站在用户第一人称（“我”）视角，依次按 8 个 ===标记=== 实时流式输出《${prep?.info?.title || ''}》的深度推荐向读后感与朋友圈分享卡短文案。`;
+      const userPrompt = `【书籍深度备课资料】\n${prepBlock}\n\n${genreProfile.synthesisDirective}\n\n【探讨共创对话全记录】\n${transcript}${extraSteer}\n\n请严格站在用户第一人称（“我”）视角，依次按 8 个 ===标记=== 实时流式输出《${prep?.info?.title || ''}》的深度推荐向读后感与朋友圈分享卡短文案。`;
 
       initSse(res);
       const ac = new AbortController();
@@ -1274,6 +1372,7 @@ const server = http.createServer(async (req, res) => {
       const body = await readJsonBody(req);
       const cfg = await loadConfig();
       const prep = body.prep || {};
+      const genreProfile = resolveGenreProfile(body.genre, prep);
       const messages = Array.isArray(body.messages) ? body.messages : [];
       const otherFinishedBooks = Array.isArray(body.otherFinishedBooks)
         ? body.otherFinishedBooks
@@ -1286,7 +1385,7 @@ const server = http.createServer(async (req, res) => {
             .join('\n\n')
         : '（用户希望基于全书备课脉络、热门划线与核心张力，直接生成一份高密度记忆唤醒型全书读书笔记）';
 
-      const userPrompt = `【书籍深度备课资料】\n${prepBlock}\n\n【掩卷探讨与盘书对话全记录】\n${transcript}\n\n请为《${prep?.info?.title || ''}》实时流式生成一份「下次只看这份读书笔记就能在 2 分钟内完整回忆起全书讲了什么」的记忆唤醒型读书笔记（严格依次使用 4 个 ===标记=== 输出）。`;
+      const userPrompt = `【书籍深度备课资料】\n${prepBlock}\n\n【掩卷探讨与盘书对话全记录】\n${transcript}\n\n【当前书籍体裁专属笔记结构要求（${genreProfile.label} · 必须严格使用以下四节标题）】：\n${genreProfile.notesStructureSpec}\n\n请为《${prep?.info?.title || ''}》实时流式生成一份「下次只看这份读书笔记就能在 2 分钟内完整回忆起全书讲了什么」的记忆唤醒型读书笔记（严格依次使用 4 个 ===标记=== 输出）。`;
 
       initSse(res);
       const ac = new AbortController();

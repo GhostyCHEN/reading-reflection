@@ -511,6 +511,24 @@ select:focus-visible {
   font-weight: 600;
 }
 
+.genre-select {
+  height: 28px;
+  padding: 0 10px;
+  border-radius: 999px;
+  border: 1px solid var(--border);
+  background: var(--bg-subtle);
+  color: var(--ink-secondary);
+  font-size: 12px;
+  font-weight: 500;
+  white-space: nowrap;
+  flex-shrink: 0;
+  cursor: pointer;
+}
+.genre-select:hover {
+  border-color: var(--blue);
+  color: var(--blue-ink);
+}
+
 .highlights-drawer {
   margin: 6px 20px 0;
   padding: 8px 10px;
