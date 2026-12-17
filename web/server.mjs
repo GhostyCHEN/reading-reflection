@@ -84,6 +84,7 @@ async function loadConfig() {
     llmApiKey: saved.llmApiKey || '',
     llmModel: saved.llmModel || 'gpt-4o',
     authorName: saved.authorName || '掩卷札记',
+    obsidianVaultDir: saved.obsidianVaultDir || '',
   };
 }
 
@@ -191,6 +192,7 @@ const GENRE_PROFILES = {
 - \`### 二、 关键人物阵营 / 核心制度概念速查\`：列出 4~6 个核心人物阵营或关键制度/原创概念的精准定位，防日后遗忘。
 - \`### 三、 高光历史现场与反常识锚点\`：提炼 4~6 个最具画面感的史实切片或反常识细节（格式：\`- **【具象画面标签】**：细节还原 + 背后深意\`）。
 - \`### 四、 原书金句 & 史观冷思考批注\`：精选 2~3 句原书高赞划线（\`> “……”\`），随后列出第一人称（“我”）的读后冷思考与跨书关联。`,
+    mindmapBranchGuide: '一级分支（##）建议按：演进脉络、核心机制与阵营、关键转折现场、史观冷思考 四个维度展开。',
   },
   'fiction-narrative': {
     id: 'fiction-narrative',
@@ -205,6 +207,7 @@ const GENRE_PROFILES = {
 - \`### 二、 核心人物谱系与弧光定位\`：列出 4~6 个关键角色的身份关系、执念动机与最终归宿，防日后混淆人名。
 - \`### 三、 名场面与草蛇灰线伏笔锚点\`：提炼 4~6 个最震撼的戏剧场景、精妙叙事诡计或前后呼应伏笔（格式：\`- **【名场面/伏笔标签】**：细节还原 + 叙事妙处\`）。
 - \`### 四、 原书金句 & 人性/时代余味批注\`：精选 2~3 句原书触动人心的句子（\`> “……”\`），随后列出第一人称（“我”）的读后余味与同母题作品联想。`,
+    mindmapBranchGuide: '一级分支（##）建议按：剧情四幕与底牌、核心人物谱系、关键伏笔名场面、人性时代余味 四个维度展开。',
   },
   'practical-method': {
     id: 'practical-method',
@@ -219,6 +222,7 @@ const GENRE_PROFILES = {
 - \`### 二、 核心方法论与关键指标速查\`：列出 3~5 个全书最核心的模型、黄金法则或量化阈值，方便日后 10 秒速查。
 - \`### 三、 可直接照做的行动清单（Do / Don't Checklist）\`：提炼 4~6 条具体到日常场景的实操指南（格式：\`- **【场景 · 建议做 / 别踩坑】**：具体可执行动作\`）。
 - \`### 四、 适用边界 & 我的落地批注\`：精选 1~2 句原书核心金句（\`> “……”\`），并注明该方法的前提条件/不适用边界以及“我”准备先落地的微习惯。`,
+    mindmapBranchGuide: '一级分支（##）必须突出方法方案导向，按：破除常见误区、底层核心原理、执行方案 (Do)、避坑边界 (Don\'t) 四个维度展开。',
   },
 };
 
@@ -690,7 +694,7 @@ const BOOK_NOTES_STREAM_SYSTEM_PROMPT = `你是「记忆唤醒型（Recall-First
    - \`### 四、 原书金句 & 我的掩卷批注\`：精选 2~3 句原书真实高赞划线（\`> “……”\`），随后列出站在用户第一人称（“我”）的读后冷思考与跨书关联。
 
 【流式输出格式铁律（严禁输出 JSON 或 \`\`\` 代码块）】：
-必须严格依次按以下 4 个 ===标记=== 分段输出纯文本，直接从 ===NOTES_TITLE=== 开始：
+必须严格依次按以下 5 个 ===标记=== 分段输出纯文本，直接从 ===NOTES_TITLE=== 开始：
 ===NOTES_TITLE===
 《书名》· 全书脉络与记忆唤醒笔记
 ===CORE_QUESTION===
@@ -698,7 +702,9 @@ const BOOK_NOTES_STREAM_SYSTEM_PROMPT = `你是「记忆唤醒型（Recall-First
 ===ONE_LINER===
 60~100字「30秒速览底牌」：一句话浓缩全书最核心的答案或故事主轴
 ===NOTES_BODY===
-按上述四节组织的完整 Markdown 读书笔记正文`;
+按上述四节组织的完整 Markdown 读书笔记正文
+===MINDMAP_MD===
+高浓缩短词化三层思维导图树（每个节点严格控制在 6~18 字以内！使用 \`# 书名\` 作为根节点，\`## 分支名\` 作为 4 个一级分支，\`- 二级关键节点\` 与两空格缩进 \`  - 三级具象动作/切片\`，共约 16~24 个精炼节点，严禁写长句子）`;
 
 const SYNTHESIS_TAGS = [
   ['===ESSAY_TITLE===', 'essayTitle'],
@@ -716,6 +722,7 @@ const BOOK_NOTES_TAGS = [
   ['===CORE_QUESTION===', 'coreQuestion'],
   ['===ONE_LINER===', 'oneLiner'],
   ['===NOTES_BODY===', 'notesMarkdown'],
+  ['===MINDMAP_MD===', 'mindmapMarkdown'],
 ];
 
 function parseStreamingTags(raw, tagDefs, fallbackField) {
@@ -883,6 +890,7 @@ const server = http.createServer(async (req, res) => {
         llmModel: cfg.llmModel,
         hasLlmKey: Boolean(cfg.llmApiKey),
         authorName: cfg.authorName,
+        obsidianVaultDir: cfg.obsidianVaultDir || '',
       });
       return;
     }
@@ -900,6 +908,9 @@ const server = http.createServer(async (req, res) => {
         updates.llmApiKey = body.llmApiKey.trim();
       }
       if (typeof body.authorName === 'string') updates.authorName = body.authorName.trim();
+      if (typeof body.obsidianVaultDir === 'string') {
+        updates.obsidianVaultDir = body.obsidianVaultDir.trim();
+      }
 
       let verifyInfo = null;
       if (body.validate && updates.wereadApiKey) {
@@ -931,7 +942,49 @@ const server = http.createServer(async (req, res) => {
         llmModel: saved.llmModel,
         hasLlmKey: Boolean(saved.llmApiKey),
         authorName: saved.authorName,
+        obsidianVaultDir: saved.obsidianVaultDir || '',
         verifyInfo,
+      });
+      return;
+    }
+
+    // 3B. Direct Save to Local Obsidian Vault Directory (`POST /api/save-obsidian`)
+    if (pathname === '/api/save-obsidian' && req.method === 'POST') {
+      const body = await readJsonBody(req);
+      const cfg = await loadConfig();
+      const rawDir = String(body.vaultDir || cfg.obsidianVaultDir || '').trim();
+      if (!rawDir) {
+        sendJson(res, 400, {
+          error: '尚未配置本地 Obsidian 目录，请在右上角设置中填写路径，或直接使用导出按钮下载文件。',
+        });
+        return;
+      }
+      const expandedDir = rawDir.startsWith('~/')
+        ? path.join(os.homedir(), rawDir.slice(2))
+        : rawDir;
+      await fsp.mkdir(expandedDir, { recursive: true });
+
+      const safeBook = String(body.bookTitle || '未命名书籍')
+        .replace(/^[《]|[》]$/g, '')
+        .replace(/[\\/:*?"<>|]/g, '')
+        .trim();
+
+      const savedFiles = [];
+      if (body.canvasJson) {
+        const canvasFile = path.join(expandedDir, `${safeBook}-思维导图.canvas`);
+        await fsp.writeFile(canvasFile, String(body.canvasJson), 'utf8');
+        savedFiles.push(canvasFile);
+      }
+      if (body.markdownContent) {
+        const mdFile = path.join(expandedDir, `${safeBook}-读书笔记.md`);
+        await fsp.writeFile(mdFile, String(body.markdownContent), 'utf8');
+        savedFiles.push(mdFile);
+      }
+
+      sendJson(res, 200, {
+        ok: true,
+        dir: expandedDir,
+        files: savedFiles,
       });
       return;
     }
@@ -1385,7 +1438,7 @@ const server = http.createServer(async (req, res) => {
             .join('\n\n')
         : '（用户希望基于全书备课脉络、热门划线与核心张力，直接生成一份高密度记忆唤醒型全书读书笔记）';
 
-      const userPrompt = `【书籍深度备课资料】\n${prepBlock}\n\n【掩卷探讨与盘书对话全记录】\n${transcript}\n\n【当前书籍体裁专属笔记结构要求（${genreProfile.label} · 必须严格使用以下四节标题）】：\n${genreProfile.notesStructureSpec}\n\n请为《${prep?.info?.title || ''}》实时流式生成一份「下次只看这份读书笔记就能在 2 分钟内完整回忆起全书讲了什么」的记忆唤醒型读书笔记（严格依次使用 4 个 ===标记=== 输出）。`;
+      const userPrompt = `【书籍深度备课资料】\n${prepBlock}\n\n【掩卷探讨与盘书对话全记录】\n${transcript}\n\n【当前书籍体裁专属笔记结构要求（${genreProfile.label} · 必须严格使用以下四节标题）】：\n${genreProfile.notesStructureSpec}\n\n【末尾 ===MINDMAP_MD=== 导图分支要求】：\n${genreProfile.mindmapBranchGuide} 每个导图节点压缩在 6~18 字以内！\n\n请为《${prep?.info?.title || ''}》实时流式生成记忆唤醒型读书笔记与短词思维导图树（严格依次使用 5 个 ===标记=== 输出）。`;
 
       initSse(res);
       const ac = new AbortController();
@@ -1414,6 +1467,7 @@ const server = http.createServer(async (req, res) => {
           coreQuestion: partial.coreQuestion || '',
           oneLiner: partial.oneLiner || '',
           notesMarkdown: partial.notesMarkdown || rawAccum.trim(),
+          mindmapMarkdown: partial.mindmapMarkdown || '',
         };
 
         sendSse(res, 'done', finalNotes);

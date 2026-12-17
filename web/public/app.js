@@ -1,9 +1,17 @@
 import { domToPng } from '/vendor/modern-screenshot.mjs';
 import { SEED_SESSIONS } from '/seed-session.js';
+import {
+  parseMindmapTree,
+  createMindmapController,
+  buildObsidianJsonCanvas,
+  buildObsidianMarkdown,
+} from '/mindmap.js';
 
 const STORAGE_SESSIONS_KEY = 'weread_reflection_sessions_v1';
 const STORAGE_THEME_KEY = 'weread_reflection_theme';
 const STORAGE_SKIN_KEY = 'weread_reflection_card_skin';
+
+let mindmapCtrl = null;
 
 const state = {
   config: {
@@ -14,12 +22,14 @@ const state = {
     llmBaseUrl: 'https://api.openai.com/v1',
     llmModel: 'gpt-4o',
     authorName: '掩卷札记',
+    obsidianVaultDir: '',
   },
   finishedBooks: [],
   activeBook: null,
   activePrep: null,
   sessions: loadStoredSessions(),
   activeView: 'chat',
+  notesMode: 'text',
   chatFocus: 'reflection',
   isChatBusy: false,
   isSynthesizing: false,
@@ -36,7 +46,13 @@ function loadStoredSessions() {
     const merged = { ...SEED_SESSIONS, ...parsed };
     for (const bid of Object.keys(SEED_SESSIONS)) {
       if (parsed[bid]) {
-        merged[bid] = { ...SEED_SESSIONS[bid], ...parsed[bid] };
+        merged[bid] = {
+          ...SEED_SESSIONS[bid],
+          ...parsed[bid],
+          bookNotes: parsed[bid].bookNotes
+            ? { ...(SEED_SESSIONS[bid].bookNotes || {}), ...parsed[bid].bookNotes }
+            : SEED_SESSIONS[bid].bookNotes || null,
+        };
       }
     }
     return merged;
@@ -159,6 +175,43 @@ function switchView(view) {
   $('viewNotes').classList.toggle('hidden', view !== 'notes');
   $('viewMoments').classList.toggle('hidden', view !== 'moments');
   $('viewEssay').classList.toggle('hidden', view !== 'essay');
+
+  if (view === 'notes' && state.notesMode === 'mindmap') {
+    refreshMindmapStage(true);
+  }
+}
+
+function setNotesMode(mode) {
+  state.notesMode = mode === 'mindmap' ? 'mindmap' : 'text';
+  const isMindmap = state.notesMode === 'mindmap';
+  document.querySelectorAll('[data-notes-mode]').forEach((btn) => {
+    btn.classList.toggle('active', btn.dataset.notesMode === state.notesMode);
+  });
+  $('notesArticleWrap').classList.toggle('hidden', isMindmap);
+  $('mindmapStageWrap').classList.toggle('hidden', !isMindmap);
+  $('toggleNotesEditBtn').classList.toggle('hidden', isMindmap);
+  $('expandMindmapBtn').classList.toggle('hidden', !isMindmap);
+  $('exportMindmapPngBtn').classList.toggle('hidden', !isMindmap);
+
+  if (isMindmap) {
+    refreshMindmapStage(true);
+  }
+}
+
+function getActiveMindmapTree() {
+  const bookTitle = state.activeBook?.title || '选择书籍';
+  const notes = getActiveSession()?.bookNotes;
+  return parseMindmapTree(
+    bookTitle,
+    notes?.mindmapMarkdown || '',
+    notes?.notesMarkdown || ''
+  );
+}
+
+function refreshMindmapStage(autoFit = false) {
+  if (!mindmapCtrl) return;
+  const tree = getActiveMindmapTree();
+  mindmapCtrl.setTree(tree, autoFit);
 }
 
 function setChatFocus(focus) {
@@ -178,6 +231,9 @@ function applyTheme(theme) {
   document.querySelectorAll('[data-set-theme]').forEach((btn) => {
     btn.classList.toggle('active', btn.dataset.setTheme === theme);
   });
+  if (mindmapCtrl) {
+    requestAnimationFrame(() => mindmapCtrl.redraw());
+  }
 }
 
 const ALL_CARD_SKINS = [
@@ -208,6 +264,10 @@ function renderApiKeyStatus() {
   } else {
     dot.classList.remove('online');
     txt.textContent = '配置 Key';
+  }
+  const vaultBtn = $('saveToVaultBtn');
+  if (vaultBtn) {
+    vaultBtn.classList.toggle('hidden', !Boolean(state.config.obsidianVaultDir));
   }
 }
 
@@ -781,6 +841,7 @@ async function handleGenerateNotes() {
     coreQuestion: '',
     oneLiner: '',
     notesMarkdown: '正在提炼全书演进骨架、关键人物/概念与高光记忆钩子…',
+    mindmapMarkdown: '',
   };
 
   switchView('notes');
@@ -813,7 +874,12 @@ async function handleGenerateNotes() {
             ...notes,
           };
           renderReflectionOutputs();
-          if (notesScrollEl && state.activeView === 'notes' && activeSection === 'notesMarkdown') {
+          if (
+            notesScrollEl &&
+            state.activeView === 'notes' &&
+            state.notesMode === 'text' &&
+            activeSection === 'notesMarkdown'
+          ) {
             notesScrollEl.scrollTop = notesScrollEl.scrollHeight;
           }
         },
@@ -830,7 +896,7 @@ async function handleGenerateNotes() {
     persistSessions();
     renderShelfList();
     renderReflectionOutputs();
-    showToast('全书记忆唤醒读书笔记已生成完毕');
+    showToast('全书读书笔记与思维导图均已生成！可切换「思维导图」或导出至 Obsidian');
   } catch (err) {
     notesProseEl.classList.remove('is-streaming');
     showToast(err.message);
@@ -1128,7 +1194,7 @@ function renderReflectionOutputs() {
   }
 
   const notesEmptyHint =
-    '在「掩卷漫谈」中可切换至「盘全书脉络」一起回顾，或直接点击「生成读书笔记」，产出一份下次只花两分钟扫一眼就能完整回忆起全书讲了什么的记忆唤醒笔记。';
+    '在「掩卷漫谈」中可切换至「盘全书脉络」一起回顾，或直接点击「生成读书笔记」，产出一份下次只花两分钟扫一眼就能完整回忆起全书讲了什么的记忆唤醒笔记与思维导图。';
 
   if (notes) {
     $('notesTitleView').textContent =
@@ -1143,12 +1209,19 @@ function renderReflectionOutputs() {
     $('notesQuestionInput').value = notes.coreQuestion || '';
     $('notesOneLinerInput').value = notes.oneLiner || '';
     $('notesMarkdownInput').value = notes.notesMarkdown || '';
+    $('notesMindmapInput').value = notes.mindmapMarkdown || '';
   } else {
     $('notesTitleView').textContent = book
       ? `《${book.title}》· 全书读书笔记`
       : '尚未生成全书读书笔记';
     $('notesQuickRecallBox').classList.add('hidden');
     $('notesRenderedView').innerHTML = renderMarkdownProse('', notesEmptyHint);
+    $('notesMindmapInput').value = '';
+  }
+
+  if (mindmapCtrl) {
+    const shouldAutoFit = state.activeView === 'notes' && state.notesMode === 'mindmap';
+    refreshMindmapStage(shouldAutoFit);
   }
 }
 
@@ -1412,7 +1485,36 @@ function bindEvents() {
   $('generateNotesBtn').addEventListener('click', handleGenerateNotes);
   $('regenerateNotesBtn').addEventListener('click', handleGenerateNotes);
 
-  // Notes edit, copy, export
+  // Notes sub-mode toggle (文字笔记 vs 思维导图) & Mindmap interactive controls
+  document.querySelectorAll('[data-notes-mode]').forEach((btn) => {
+    btn.addEventListener('click', () => setNotesMode(btn.dataset.notesMode));
+  });
+  $('mindmapZoomInBtn').addEventListener('click', () => mindmapCtrl?.zoomIn());
+  $('mindmapZoomOutBtn').addEventListener('click', () => mindmapCtrl?.zoomOut());
+  $('mindmapFitBtn').addEventListener('click', () => mindmapCtrl?.fitToView());
+  $('expandMindmapBtn').addEventListener('click', () => mindmapCtrl?.expandAll());
+
+  $('exportMindmapPngBtn').addEventListener('click', async () => {
+    const notes = getActiveSession()?.bookNotes;
+    if (!notes?.notesMarkdown && !notes?.mindmapMarkdown) {
+      showToast('请先生成读书笔记与思维导图');
+      return;
+    }
+    try {
+      const dataUrl = await mindmapCtrl.exportPngDataUrl();
+      if (!dataUrl) throw new Error('导图画布尚未就绪');
+      const bookName = (state.activeBook?.title || '思维导图').replace(/[\\/:*?"<>|]/g, '');
+      const a = document.createElement('a');
+      a.href = dataUrl;
+      a.download = `${bookName}-思维导图.png`;
+      a.click();
+      showToast('已下载 3 倍高清思维导图 PNG');
+    } catch (err) {
+      showToast(`导图导出失败：${err.message}`);
+    }
+  });
+
+  // Notes edit, copy, Obsidian JSON Canvas (.canvas) & OFM (.md) export
   $('toggleNotesEditBtn').addEventListener('click', () => {
     state.isEditingNotes = !state.isEditingNotes;
     $('notesRawEditorWrap').classList.toggle('hidden', !state.isEditingNotes);
@@ -1436,6 +1538,7 @@ function bindEvents() {
         session.bookNotes.coreQuestion = $('notesQuestionInput').value.trim();
         session.bookNotes.oneLiner = $('notesOneLinerInput').value.trim();
         session.bookNotes.notesMarkdown = $('notesMarkdownInput').value;
+        session.bookNotes.mindmapMarkdown = $('notesMindmapInput').value;
         persistSessions();
         renderReflectionOutputs();
       }
@@ -1460,22 +1563,104 @@ function bindEvents() {
     showToast('已复制全书读书笔记 Markdown');
   });
 
-  $('exportNotesMdBtn').addEventListener('click', () => {
-    const notes = getActiveSession()?.bookNotes;
-    if (!notes?.notesMarkdown) {
+  const getObsidianExportContext = () => {
+    const session = getActiveSession();
+    const notes = session?.bookNotes;
+    if (!notes?.notesMarkdown && !notes?.mindmapMarkdown) {
       showToast('请先生成读书笔记');
-      return;
+      return null;
     }
-    const bookName = (state.activeBook?.title || '读书笔记').replace(/[\\/:*?"<>|]/g, '');
-    const md = `# ${notes.notesTitle || bookName}\n\n- **核心追问**：${notes.coreQuestion || '—'}\n- **三十秒底牌**：${notes.oneLiner || '—'}\n\n---\n\n${notes.notesMarkdown}\n`;
+    const bookMeta = {
+      ...(state.activeBook || {}),
+      ...(state.activePrep?.info || {}),
+      finishedDate:
+        state.activePrep?.progress?.finishDate ||
+        state.activeBook?.finishedDate ||
+        new Date().toISOString().slice(0, 10),
+    };
+    const shelfTitles = state.finishedBooks.map((b) => b.title);
+    const tree = getActiveMindmapTree();
+    const bookName = String(bookMeta.title || '读书笔记')
+      .replace(/^[《]|[》]$/g, '')
+      .replace(/[\\/:*?"<>|]/g, '')
+      .trim();
+    return { session, notes, bookMeta, shelfTitles, tree, bookName };
+  };
+
+  $('exportCanvasBtn').addEventListener('click', () => {
+    const ctx = getObsidianExportContext();
+    if (!ctx) return;
+    const canvasJson = buildObsidianJsonCanvas(
+      ctx.tree,
+      ctx.bookMeta,
+      ctx.notes,
+      ctx.shelfTitles
+    );
+    const blob = new Blob([canvasJson], { type: 'application/json;charset=utf-8' });
+    const url = URL.createObjectURL(blob);
+    const a = document.createElement('a');
+    a.href = url;
+    a.download = `${ctx.bookName}-思维导图.canvas`;
+    a.click();
+    URL.revokeObjectURL(url);
+    showToast('已导出 Obsidian 原生 .canvas 思维导图白板（免插件双击即开）');
+  });
+
+  $('exportObsidianMdBtn').addEventListener('click', () => {
+    const ctx = getObsidianExportContext();
+    if (!ctx) return;
+    const md = buildObsidianMarkdown({
+      bookMeta: ctx.bookMeta,
+      notesObj: ctx.notes,
+      reflectionObj: ctx.session?.reflection || null,
+      tree: ctx.tree,
+      shelfTitles: ctx.shelfTitles,
+      includeCanvasEmbed: false,
+    });
     const blob = new Blob([md], { type: 'text/markdown;charset=utf-8' });
     const url = URL.createObjectURL(blob);
     const a = document.createElement('a');
     a.href = url;
-    a.download = `${bookName}-读书笔记.md`;
+    a.download = `${ctx.bookName}-读书笔记.md`;
     a.click();
     URL.revokeObjectURL(url);
-    showToast('已导出读书笔记 .md 文件');
+    showToast('已导出含属性、Callout、双链与 Mermaid 导图的 Obsidian .md 笔记');
+  });
+
+  $('saveToVaultBtn').addEventListener('click', async () => {
+    const ctx = getObsidianExportContext();
+    if (!ctx) return;
+    const btn = $('saveToVaultBtn');
+    btn.disabled = true;
+    try {
+      const canvasJson = buildObsidianJsonCanvas(
+        ctx.tree,
+        ctx.bookMeta,
+        ctx.notes,
+        ctx.shelfTitles
+      );
+      const markdownContent = buildObsidianMarkdown({
+        bookMeta: ctx.bookMeta,
+        notesObj: ctx.notes,
+        reflectionObj: ctx.session?.reflection || null,
+        tree: ctx.tree,
+        shelfTitles: ctx.shelfTitles,
+        includeCanvasEmbed: true,
+      });
+      const res = await apiFetch('/api/save-obsidian', {
+        method: 'POST',
+        body: JSON.stringify({
+          bookTitle: ctx.bookName,
+          canvasJson,
+          markdownContent,
+        }),
+      });
+      showToast(`已同时写入 .canvas 白板与 .md 笔记至 ${res.dir}`);
+    } catch (err) {
+      showToast(err.message);
+    } finally {
+      btn.disabled = false;
+    }
   });
 
   // Essay edit, copy, export
@@ -1539,6 +1724,7 @@ function bindEvents() {
   const openSettings = () => {
     $('wereadKeyInput').value = state.config.wereadApiKey || '';
     $('authorSigInput').value = normalizeAuthorSig(state.config.authorName);
+    $('obsidianVaultInput').value = state.config.obsidianVaultDir || '';
     $('llmModeSelect').value = state.config.llmMode || 'claude-cli';
     $('llmBaseUrlInput').value = state.config.llmBaseUrl || 'https://api.openai.com/v1';
     $('llmModelInput').value = state.config.llmModel || 'gpt-4o';
@@ -1585,6 +1771,7 @@ function bindEvents() {
         body: JSON.stringify({
           wereadApiKey: newKey,
           authorName: $('authorSigInput').value.trim() || '掩卷札记',
+          obsidianVaultDir: $('obsidianVaultInput').value.trim(),
           llmMode: $('llmModeSelect').value,
           llmBaseUrl: $('llmBaseUrlInput').value.trim(),
           llmModel: $('llmModelInput').value.trim(),
@@ -1622,6 +1809,7 @@ function bindEvents() {
 }
 
 async function bootstrap() {
+  mindmapCtrl = createMindmapController($('mindmapCanvas'));
   applyTheme(localStorage.getItem(STORAGE_THEME_KEY) || 'light');
   applyCardSkin(state.cardSkin);
   bindEvents();

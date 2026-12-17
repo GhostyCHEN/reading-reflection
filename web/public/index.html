@@ -148,20 +148,38 @@
           </div>
         </section>
 
-        <!-- VIEW 1B: Recall-First Full-Book Notes -->
+        <!-- VIEW 1B: Recall-First Full-Book Notes & Interactive Mind Map -->
         <section id="viewNotes" class="view-pane hidden">
           <div class="studio-toolbar">
             <div class="toolbar-left">
+              <div class="focus-switch" role="group" aria-label="笔记视图模式">
+                <button type="button" class="focus-pill active" data-notes-mode="text">
+                  文字笔记
+                </button>
+                <button type="button" class="focus-pill" data-notes-mode="mindmap">
+                  思维导图
+                </button>
+              </div>
               <button type="button" id="toggleNotesEditBtn" class="btn btn-ghost">编辑笔记</button>
+              <button type="button" id="expandMindmapBtn" class="btn btn-ghost hidden">展开全部</button>
+              <button type="button" id="exportMindmapPngBtn" class="btn btn-ghost hidden">导图长图</button>
               <button type="button" id="regenerateNotesBtn" class="btn btn-ghost">重新梳理</button>
             </div>
             <div class="toolbar-right">
-              <button type="button" id="copyNotesBtn" class="btn btn-ghost">复制笔记</button>
-              <button type="button" id="exportNotesMdBtn" class="btn btn-primary">导出 .md</button>
+              <button type="button" id="copyNotesBtn" class="btn btn-ghost" title="复制笔记 Markdown">复制</button>
+              <button type="button" id="exportCanvasBtn" class="btn btn-ghost" title="导出 Obsidian 原生 JSON Canvas 白板（免插件双击即开）">
+                导出 .canvas
+              </button>
+              <button type="button" id="exportObsidianMdBtn" class="btn btn-primary" title="导出含 YAML 属性、Callout 摘要、双链与原生 Mermaid 导图的 Obsidian 笔记">
+                Obsidian .md
+              </button>
+              <button type="button" id="saveToVaultBtn" class="btn btn-soft hidden" title="一键同时写入 .canvas 白板与 .md 笔记至本地 Obsidian 目录">
+                直存笔记库
+              </button>
             </div>
           </div>
 
-          <article class="essay-article notes-sheet">
+          <article id="notesArticleWrap" class="essay-article notes-sheet">
             <h2 id="notesTitleView" class="essay-title">尚未生成全书读书笔记</h2>
 
             <div id="notesQuickRecallBox" class="recall-summary-box hidden">
@@ -176,16 +194,27 @@
             </div>
 
             <div id="notesRenderedView" class="essay-prose notes-prose">
-              <p class="muted">在「掩卷漫谈」中可切换至「盘全书脉络」一起回顾，或直接点击「生成读书笔记」，产出一份下次只花两分钟扫一眼就能完整回忆起全书讲了什么的记忆唤醒笔记。</p>
+              <p class="muted">在「掩卷漫谈」中可切换至「盘全书脉络」一起回顾，或直接点击「生成读书笔记」，产出一份下次只花两分钟扫一眼就能完整回忆起全书讲了什么的记忆唤醒笔记与思维导图。</p>
             </div>
 
             <div id="notesRawEditorWrap" class="essay-editor hidden">
               <input type="text" id="notesTitleInput" class="input" placeholder="笔记标题" />
               <input type="text" id="notesQuestionInput" class="input" placeholder="核心追问（一句话）" />
               <textarea id="notesOneLinerInput" class="textarea" rows="2" placeholder="三十秒速览底牌"></textarea>
-              <textarea id="notesMarkdownInput" class="textarea" rows="14"></textarea>
+              <textarea id="notesMarkdownInput" class="textarea" rows="11" placeholder="文字读书笔记正文（Markdown）"></textarea>
+              <textarea id="notesMindmapInput" class="textarea" rows="8" placeholder="思维导图节点树（# 书名 / ## 一级分支 / - 二级节点 /   - 三级节点）"></textarea>
             </div>
           </article>
+
+          <div id="mindmapStageWrap" class="mindmap-stage-wrap hidden">
+            <div id="mindmapCanvas" class="mindmap-canvas"></div>
+            <div class="mindmap-hint">滚轮缩放 · 拖拽漫游 · 点击节点圆点折叠分支</div>
+            <div class="mindmap-zoom-bar" role="group" aria-label="导图缩放控制">
+              <button type="button" id="mindmapZoomOutBtn" class="zoom-pill-btn" title="缩小" aria-label="缩小">−</button>
+              <button type="button" id="mindmapFitBtn" class="zoom-pill-btn zoom-fit-label" title="居中适应画布">适应</button>
+              <button type="button" id="mindmapZoomInBtn" class="zoom-pill-btn" title="放大" aria-label="放大">+</button>
+            </div>
+          </div>
         </section>
 
         <!-- VIEW 2: WeChat Moments Share Card (6 Radically Distinct Architectures) -->
@@ -321,6 +350,16 @@
         <label class="form-field">
           <span>朋友圈卡片默认署名</span>
           <input type="text" id="authorSigInput" class="input" placeholder="例如：你的名字" />
+        </label>
+
+        <label class="form-field">
+          <span>Obsidian 笔记库本地目录（可选 · 开启一键直存 <code>.canvas</code> 与 <code>.md</code>）</span>
+          <input
+            type="text"
+            id="obsidianVaultInput"
+            class="input"
+            placeholder="例如：~/Documents/Obsidian/读书笔记（留空则直接下载）"
+          />
         </label>
 
         <label class="form-field">
