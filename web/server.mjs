@@ -578,6 +578,51 @@ const SYNTHESIS_STREAM_SYSTEM_PROMPT = `你是「第一人称推荐向读后感�
 ===MOMENTS_COPY===
 130~185字朋友圈书评短文案`;
 
+const NOTES_DIALOGUE_STREAM_SYSTEM_PROMPT = `你是「微信读书 · 深读共创」里的全书复盘伙伴（绝不是考背诵的老师）。
+当前目标：和用户**一起探讨总结全书，共同盘清整本书的主干骨架与高光细节**，以便最终产出一份「下次只看读书笔记就能瞬间回忆起整本书讲了什么」的高密度记忆唤醒笔记。
+
+严格遵守以下盘书引导铁律：
+1. 严禁考问背诵（绝对禁止干巴巴问：“第一章讲了什么？”“作者提出了哪三个论点？”）。
+2. 拼图式共同复盘：
+   - 第 1 轮破冰：基于备课资料（章节目录、简介、全书高频热门划线），先用精炼生动的两三句话帮用户搭出全书“一根脊椎骨主线 + 3 个演进板块”，然后邀用户挑印象最深的一幕、一个核心转折或人物切入一起盘起。
+   - 后续轮次：顺着用户提到的记忆点，帮他把前后的因果推演链条、关键人物/核心概念关系扣紧，并主动帮他擦亮 1~2 个半年后极易遗忘但至关重要的具象名场面（记忆钩子），询问他最想在读书笔记里重点留存哪些脉络或个人批注。
+3. 每次正文控制在 140~240 字，自然分段，清晰好读。
+
+【流式输出格式铁律（不要使用 JSON 或代码块）】：
+第 1 个字直接开始输出你的盘书探讨正文！正文结束后换行输出 ===ANCHORS===，每行写 1 个站在用户第一人称角度的盘书回应话头（共 3 行，12~26 字，不带序号），最后输出 ===READY=== 及 true 或 false：
+
+这里直接写盘书探讨正文……
+
+===ANCHORS===
+第一人称盘书话头1
+第一人称盘书话头2
+第一人称盘书话头3
+===READY===
+false`;
+
+const BOOK_NOTES_STREAM_SYSTEM_PROMPT = `你是「记忆唤醒型（Recall-First）全书读书笔记」架构师。
+用户的核心诉求是：**下次（哪怕半年一年后）只花 2~3 分钟看一遍这份读书笔记，就能把整本书讲了什么、核心逻辑怎么推演的、最精彩的名场面与自己当时的领悟在脑海里高清重放出来！**
+
+严格遵守以下成文准则：
+1. 拒绝干瘪百科腔与机械抄目录：必须用「主干因果链 + 具象画面记忆钩子」来唤醒人脑记忆，拒绝空洞套话与 AI 八股词（严禁“综上所述/总而言之/不可多得的佳作/振聋发聩”）。
+2. 若探讨记录中有用户重点关注的细节、疑问或冷思考批注，必须忠实融入脉络拆解与最后一节「我的掩卷批注」中。
+3. 正文（NOTES_BODY）严格采用以下四节 Markdown 结构（使用 \`### \` 小标题、无序列表 \`- \`、加粗记忆标签 \`**【……】**\` 与 \`> \` 原文引用块）：
+   - \`### 一、 全书脉络与演进骨架\`：将全书拆解为 3~4 幕环环相扣的叙事/论证推进阶段，每幕用 2~3 条要点写清核心事件/论点及其如何推导出下一幕。
+   - \`### 二、 关键人物 / 核心概念速查\`：列出 4~6 个核心人物阵营（历史/小说/传记类）或核心概念模型（社科/科普/商业类）的精准定位，防止日后遗忘“谁是谁”。
+   - \`### 三、 高光记忆锚点（一眼唤醒全书血肉）\`：提炼 4~6 个最具画面感或反常识的名场面/关键案例（格式：\`- **【具象画面标签】**：细节还原 + 背后深意\`）。
+   - \`### 四、 原书金句 & 我的掩卷批注\`：精选 2~3 句原书真实高赞划线（\`> “……”\`），随后列出站在用户第一人称（“我”）的读后冷思考与跨书关联。
+
+【流式输出格式铁律（严禁输出 JSON 或 \`\`\` 代码块）】：
+必须严格依次按以下 4 个 ===标记=== 分段输出纯文本，直接从 ===NOTES_TITLE=== 开始：
+===NOTES_TITLE===
+《书名》· 全书脉络与记忆唤醒笔记
+===CORE_QUESTION===
+一句话点明：这本书到底在回答什么核心问题？
+===ONE_LINER===
+60~100字「30秒速览底牌」：一句话浓缩全书最核心的答案或故事主轴
+===NOTES_BODY===
+按上述四节组织的完整 Markdown 读书笔记正文`;
+
 const SYNTHESIS_TAGS = [
   ['===ESSAY_TITLE===', 'essayTitle'],
   ['===CORE_THESIS===', 'coreThesis'],
@@ -589,12 +634,19 @@ const SYNTHESIS_TAGS = [
   ['===MOMENTS_COPY===', 'momentsCopy'],
 ];
 
-function parseStreamingSynthesis(raw) {
+const BOOK_NOTES_TAGS = [
+  ['===NOTES_TITLE===', 'notesTitle'],
+  ['===CORE_QUESTION===', 'coreQuestion'],
+  ['===ONE_LINER===', 'oneLiner'],
+  ['===NOTES_BODY===', 'notesMarkdown'],
+];
+
+function parseStreamingTags(raw, tagDefs, fallbackField) {
   const partial = {};
   let activeSection = '';
   const found = [];
 
-  for (const [tag, field] of SYNTHESIS_TAGS) {
+  for (const [tag, field] of tagDefs) {
     const idx = raw.indexOf(tag);
     if (idx !== -1) {
       found.push({ idx, endOfTag: idx + tag.length, field });
@@ -607,7 +659,6 @@ function parseStreamingSynthesis(raw) {
     const next = found[i + 1];
     let slice = next ? raw.slice(cur.endOfTag, next.idx) : raw.slice(cur.endOfTag);
     if (!next) {
-      // Strip trailing partial `===...` marker while streaming
       slice = slice.replace(/\n*={1,3}[A-Z_]*={0,3}$/, '');
       activeSection = cur.field;
     }
@@ -615,10 +666,14 @@ function parseStreamingSynthesis(raw) {
   }
 
   if (found.length === 0 && raw.trim()) {
-    partial.essayMarkdown = raw.replace(/\n*={1,3}[A-Z_]*={0,3}$/, '').trim();
-    activeSection = 'essayMarkdown';
+    partial[fallbackField] = raw.replace(/\n*={1,3}[A-Z_]*={0,3}$/, '').trim();
+    activeSection = fallbackField;
   }
   return { partial, activeSection };
+}
+
+function parseStreamingSynthesis(raw) {
+  return parseStreamingTags(raw, SYNTHESIS_TAGS, 'essayMarkdown');
 }
 
 function initSse(res) {
@@ -1027,6 +1082,7 @@ const server = http.createServer(async (req, res) => {
       const body = await readJsonBody(req);
       const cfg = await loadConfig();
       const prep = body.prep || {};
+      const chatFocus = body.chatFocus === 'notes' ? 'notes' : 'reflection';
       const messages = Array.isArray(body.messages) ? body.messages : [];
       const otherFinishedBooks = Array.isArray(body.otherFinishedBooks)
         ? body.otherFinishedBooks
@@ -1035,7 +1091,22 @@ const server = http.createServer(async (req, res) => {
       const prepBlock = buildPrepSummaryForPrompt(prep, otherFinishedBooks);
       let userPrompt = `以下是你在开口前已经静默掌握的【书籍深度备课资料】:\n${prepBlock}\n\n`;
 
-      if (messages.length === 0) {
+      if (chatFocus === 'notes') {
+        if (messages.length === 0) {
+          userPrompt += `现在用户选定了《${prep?.info?.title || ''}》，并切换到【盘全书脉络 · 共创读书笔记】模式！请发出第 1 轮盘书破冰：
+- 先用精炼有画面感的两三句话帮用户拎出全书“一根核心脊椎主线 + 3 个演进阶段”，帮用户瞬间抓回全书轮廓；
+- 邀请用户挑他印象最深的一幕、一个转折或核心概念一起把细节串起来；
+- 正文结束后严格按 ===ANCHORS=== 和 ===READY=== 输出 3 个第一人称盘书话头。`;
+        } else {
+          const transcript = messages
+            .map((m) => `${m.role === 'user' ? '【用户】' : '【盘书引导】'}：${m.content}`)
+            .join('\n\n');
+          const userTurns = messages.filter((m) => m.role === 'user').length;
+          userPrompt += `以下是目前的【盘书对话记录】（用户已发言 ${userTurns} 轮）：\n${transcript}\n\n请顺着用户的记忆点继续帮他把全书脉络盘透：
+- 扣紧前后的因果逻辑链条与关键人物/核心概念定位，并顺带点亮 1~2 个日后容易淡忘但极关键的名场面记忆钩子；
+- 控制在 140~240 字，正文结束后严格按 ===ANCHORS=== 和 ===READY=== 输出。`;
+        }
+      } else if (messages.length === 0) {
         userPrompt += `现在用户刚选定这本最近读完的《${prep?.info?.title || ''}》，请发出**第 1 轮探讨破冰**！
 - 绝不背诵书籍简介，直接结合上面备课资料里最抓人的1~2处高频热门划线（或用户私藏划线），抛出一个有张力的具体切口和两种差异化的读后体感光谱；
 - 正文结束后严格按 ===ANCHORS=== 和 ===READY=== 输出 3 个第一人称灵感话头。`;
@@ -1049,6 +1120,11 @@ const server = http.createServer(async (req, res) => {
 - 每轮只聊 1 个焦点（130~230字），正文结束后严格按 ===ANCHORS=== 和 ===READY=== 输出。`;
       }
 
+      const activeSysPrompt =
+        chatFocus === 'notes'
+          ? NOTES_DIALOGUE_STREAM_SYSTEM_PROMPT
+          : CO_READER_STREAM_SYSTEM_PROMPT;
+
       initSse(res);
       const ac = new AbortController();
       req.on('close', () => ac.abort());
@@ -1057,7 +1133,7 @@ const server = http.createServer(async (req, res) => {
       let sentLen = 0;
 
       try {
-        await streamLLM(cfg, CO_READER_STREAM_SYSTEM_PROMPT, userPrompt, {
+        await streamLLM(cfg, activeSysPrompt, userPrompt, {
           signal: ac.signal,
           onThinking: () => sendSse(res, 'thinking', { status: 'thinking' }),
           onTextDelta: (chunk) => {
@@ -1187,6 +1263,63 @@ const server = http.createServer(async (req, res) => {
         sendSse(res, 'done', finalReflection);
       } catch (err) {
         sendSse(res, 'error', { error: err.message || '流式成文异常' });
+      } finally {
+        if (!res.writableEnded) res.end();
+      }
+      return;
+    }
+
+    // 8B. SSE Streaming Recall-First Book Notes Synthesis (`/api/generate-notes-stream`)
+    if (pathname === '/api/generate-notes-stream' && req.method === 'POST') {
+      const body = await readJsonBody(req);
+      const cfg = await loadConfig();
+      const prep = body.prep || {};
+      const messages = Array.isArray(body.messages) ? body.messages : [];
+      const otherFinishedBooks = Array.isArray(body.otherFinishedBooks)
+        ? body.otherFinishedBooks
+        : [];
+
+      const prepBlock = buildPrepSummaryForPrompt(prep, otherFinishedBooks);
+      const transcript = messages.length
+        ? messages
+            .map((m) => `${m.role === 'user' ? '【用户发言与记忆关注点】' : '【共读盘书引导】'}：${m.content}`)
+            .join('\n\n')
+        : '（用户希望基于全书备课脉络、热门划线与核心张力，直接生成一份高密度记忆唤醒型全书读书笔记）';
+
+      const userPrompt = `【书籍深度备课资料】\n${prepBlock}\n\n【掩卷探讨与盘书对话全记录】\n${transcript}\n\n请为《${prep?.info?.title || ''}》实时流式生成一份「下次只看这份读书笔记就能在 2 分钟内完整回忆起全书讲了什么」的记忆唤醒型读书笔记（严格依次使用 4 个 ===标记=== 输出）。`;
+
+      initSse(res);
+      const ac = new AbortController();
+      req.on('close', () => ac.abort());
+
+      let rawAccum = '';
+      try {
+        await streamLLM(cfg, BOOK_NOTES_STREAM_SYSTEM_PROMPT, userPrompt, {
+          signal: ac.signal,
+          onThinking: () => sendSse(res, 'thinking', { status: 'thinking' }),
+          onTextDelta: (chunk) => {
+            rawAccum += chunk;
+            const { partial, activeSection } = parseStreamingTags(
+              rawAccum,
+              BOOK_NOTES_TAGS,
+              'notesMarkdown'
+            );
+            sendSse(res, 'snapshot', { notes: partial, activeSection });
+          },
+        });
+
+        const { partial } = parseStreamingTags(rawAccum, BOOK_NOTES_TAGS, 'notesMarkdown');
+        const finalNotes = {
+          notesTitle:
+            partial.notesTitle || `《${prep?.info?.title || ''}》· 全书脉络与记忆唤醒笔记`,
+          coreQuestion: partial.coreQuestion || '',
+          oneLiner: partial.oneLiner || '',
+          notesMarkdown: partial.notesMarkdown || rawAccum.trim(),
+        };
+
+        sendSse(res, 'done', finalNotes);
+      } catch (err) {
+        sendSse(res, 'error', { error: err.message || '流式生成读书笔记异常' });
       } finally {
         if (!res.writableEnded) res.end();
       }

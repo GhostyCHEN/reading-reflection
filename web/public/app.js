@@ -20,9 +20,12 @@ const state = {
   activePrep: null,
   sessions: loadStoredSessions(),
   activeView: 'chat',
+  chatFocus: 'reflection',
   isChatBusy: false,
   isSynthesizing: false,
+  isGeneratingNotes: false,
   isEditingEssay: false,
+  isEditingNotes: false,
   cardSkin: localStorage.getItem(STORAGE_SKIN_KEY) || 'weread',
 };
 
@@ -30,7 +33,13 @@ function loadStoredSessions() {
   try {
     const raw = localStorage.getItem(STORAGE_SESSIONS_KEY);
     const parsed = raw ? JSON.parse(raw) : {};
-    return { ...SEED_SESSIONS, ...parsed };
+    const merged = { ...SEED_SESSIONS, ...parsed };
+    for (const bid of Object.keys(SEED_SESSIONS)) {
+      if (parsed[bid]) {
+        merged[bid] = { ...SEED_SESSIONS[bid], ...parsed[bid] };
+      }
+    }
+    return merged;
   } catch {
     return { ...SEED_SESSIONS };
   }
@@ -53,6 +62,7 @@ function getActiveSession() {
       quickAnchors: [],
       readyToSynthesize: false,
       reflection: null,
+      bookNotes: null,
     };
   }
   return state.sessions[bid];
@@ -77,9 +87,16 @@ function escapeHtml(str) {
     .replace(/"/g, '&quot;');
 }
 
-function renderMarkdownProse(md) {
+function formatInlineMd(text) {
+  return escapeHtml(text).replace(/\*\*(.+?)\*\*/g, '<strong>$1</strong>');
+}
+
+function renderMarkdownProse(md, customEmptyMsg = '') {
   if (!md || !md.trim()) {
-    return '<p class="muted">在「掩卷漫谈」后点击「生成读后感」，这里将呈现站在你第一人称视角的完整推书随笔。</p>';
+    const msg =
+      customEmptyMsg ||
+      '在「掩卷漫谈」后点击「生成读后感」，这里将呈现站在你第一人称视角的完整推书随笔。';
+    return `<p class="muted">${escapeHtml(msg)}</p>`;
   }
   return md
     .trim()
@@ -89,16 +106,27 @@ function renderMarkdownProse(md) {
       if (trimmed.startsWith('>')) {
         const inner = trimmed
           .split('\n')
-          .map((line) => line.replace(/^>\s?/, ''))
+          .map((line) => formatInlineMd(line.replace(/^>\s?/, '')))
           .join('<br/>');
-        return `<blockquote><p>${escapeHtml(inner).replace(/&lt;br\/&gt;/g, '<br/>')}</p></blockquote>`;
+        return `<blockquote><p>${inner}</p></blockquote>`;
       }
       if (/^#{1,4}\s+/.test(trimmed)) {
-        return `<p><strong>${escapeHtml(trimmed.replace(/^#{1,4}\s+/, ''))}</strong></p>`;
+        return `<h3>${formatInlineMd(trimmed.replace(/^#{1,4}\s+/, ''))}</h3>`;
       }
-      return `<p>${escapeHtml(trimmed)
-        .replace(/\*\*(.+?)\*\*/g, '<strong>$1</strong>')
-        .replace(/\n/g, '<br/>')}</p>`;
+      const lines = trimmed.split('\n').map((l) => l.trim()).filter(Boolean);
+      if (lines.length > 0 && lines.every((l) => /^[-*•]\s+/.test(l))) {
+        const lis = lines
+          .map((l) => `<li>${formatInlineMd(l.replace(/^[-*•]\s+/, ''))}</li>`)
+          .join('');
+        return `<ul>${lis}</ul>`;
+      }
+      if (lines.length > 0 && lines.every((l) => /^\d+[.)]\s+/.test(l))) {
+        const lis = lines
+          .map((l) => `<li>${formatInlineMd(l.replace(/^\d+[.)]\s+/, ''))}</li>`)
+          .join('');
+        return `<ol>${lis}</ol>`;
+      }
+      return `<p>${lines.map((l) => formatInlineMd(l)).join('<br/>')}</p>`;
     })
     .join('');
 }
@@ -128,8 +156,20 @@ function switchView(view) {
     tab.setAttribute('aria-selected', String(active));
   });
   $('viewChat').classList.toggle('hidden', view !== 'chat');
+  $('viewNotes').classList.toggle('hidden', view !== 'notes');
   $('viewMoments').classList.toggle('hidden', view !== 'moments');
   $('viewEssay').classList.toggle('hidden', view !== 'essay');
+}
+
+function setChatFocus(focus) {
+  state.chatFocus = focus === 'notes' ? 'notes' : 'reflection';
+  document.querySelectorAll('[data-chat-focus]').forEach((btn) => {
+    btn.classList.toggle('active', btn.dataset.chatFocus === state.chatFocus);
+  });
+  $('chatInput').placeholder =
+    state.chatFocus === 'notes'
+      ? '聊聊全书你印象最深的一幕、人物，或想一起串起来的脉络（Enter 发送）…'
+      : '随便聊聊你的直觉，哪怕只是半句模糊的感受（Enter 发送）…';
 }
 
 function applyTheme(theme) {
@@ -457,9 +497,11 @@ function renderQuickAnchors(anchors) {
 
 function updateControlsAvailability() {
   const hasBook = Boolean(state.activeBook);
+  const busy = state.isChatBusy || state.isSynthesizing || state.isGeneratingNotes;
   const session = getActiveSession();
-  $('sendChatBtn').disabled = !hasBook || state.isChatBusy || state.isSynthesizing;
-  $('synthesizeBtn').disabled = !hasBook || state.isChatBusy || state.isSynthesizing;
+  $('sendChatBtn').disabled = !hasBook || busy;
+  $('synthesizeBtn').disabled = !hasBook || busy;
+  $('generateNotesBtn').disabled = !hasBook || busy;
   $('synthesizeBtn').classList.toggle(
     'highlight-ready',
     Boolean(session?.readyToSynthesize && !session?.reflection)
@@ -534,7 +576,11 @@ async function triggerCoReaderTurn() {
   updateControlsAvailability();
   $('quickAnchorsBar').classList.add('hidden');
   appendStatusPill(
-    session.messages.length === 0 ? '正在梳理第一个探讨切口…' : '正在顺着你的想法往深处推演…'
+    session.messages.length === 0
+      ? state.chatFocus === 'notes'
+        ? '正在梳理全书主干脉络与演进骨架…'
+        : '正在梳理第一个探讨切口…'
+      : '正在顺着你的想法往深处推演…'
   );
 
   let liveBubble = null;
@@ -553,6 +599,7 @@ async function triggerCoReaderTurn() {
       '/api/chat-stream',
       {
         prep: state.activePrep || { info: state.activeBook },
+        chatFocus: state.chatFocus,
         messages: session.messages,
         otherFinishedBooks,
       },
@@ -694,6 +741,80 @@ async function handleSynthesize() {
     proseEl.classList.remove('is-streaming');
     state.isSynthesizing = false;
     $('synthesizeBtnText').textContent = '生成读后感';
+    updateControlsAvailability();
+  }
+}
+
+// SSE Streaming Synthesis of Recall-First Full-Book Notes
+async function handleGenerateNotes() {
+  const session = getActiveSession();
+  if (!state.activeBook || !session || state.isGeneratingNotes) return;
+
+  state.isGeneratingNotes = true;
+  $('generateNotesBtnText').textContent = '梳理中…';
+  updateControlsAvailability();
+
+  session.bookNotes = {
+    notesTitle: `正在梳理《${state.activeBook.title}》全书脉络笔记…`,
+    coreQuestion: '',
+    oneLiner: '',
+    notesMarkdown: '正在提炼全书演进骨架、关键人物/概念与高光记忆钩子…',
+  };
+
+  switchView('notes');
+  const notesProseEl = $('notesRenderedView');
+  const notesScrollEl = notesProseEl.closest('.essay-article');
+  notesProseEl.classList.add('is-streaming');
+  renderReflectionOutputs();
+
+  try {
+    const otherFinishedBooks = state.finishedBooks
+      .filter((b) => b.bookId !== state.activeBook.bookId)
+      .slice(0, 25)
+      .map((b) => ({ title: b.title, author: b.author, category: b.category }));
+
+    let finalNotes = null;
+
+    await fetchSse(
+      '/api/generate-notes-stream',
+      {
+        prep: state.activePrep || { info: state.activeBook },
+        messages: session.messages,
+        otherFinishedBooks,
+      },
+      {
+        snapshot: ({ notes, activeSection }) => {
+          if (!notes) return;
+          session.bookNotes = {
+            ...session.bookNotes,
+            ...notes,
+          };
+          renderReflectionOutputs();
+          if (notesScrollEl && state.activeView === 'notes' && activeSection === 'notesMarkdown') {
+            notesScrollEl.scrollTop = notesScrollEl.scrollHeight;
+          }
+        },
+        done: (data) => {
+          finalNotes = data;
+        },
+      }
+    );
+
+    notesProseEl.classList.remove('is-streaming');
+    if (finalNotes) {
+      session.bookNotes = finalNotes;
+    }
+    persistSessions();
+    renderShelfList();
+    renderReflectionOutputs();
+    showToast('全书记忆唤醒读书笔记已生成完毕');
+  } catch (err) {
+    notesProseEl.classList.remove('is-streaming');
+    showToast(err.message);
+  } finally {
+    notesProseEl.classList.remove('is-streaming');
+    state.isGeneratingNotes = false;
+    $('generateNotesBtnText').textContent = '生成读书笔记';
     updateControlsAvailability();
   }
 }
@@ -964,11 +1085,12 @@ function renderShareCard() {
   }
 }
 
-// Render Moments Card & Full Essay
+// Render Moments Card, Full Essay, and Recall-First Book Notes
 function renderReflectionOutputs() {
   const book = state.activeBook;
   const session = getActiveSession();
   const ref = session?.reflection;
+  const notes = session?.bookNotes;
 
   renderShareCard();
 
@@ -980,6 +1102,30 @@ function renderReflectionOutputs() {
   } else {
     $('essayTitleView').textContent = book ? `《${book.title}》读后感` : '尚未生成深度长文';
     $('essayRenderedView').innerHTML = renderMarkdownProse('');
+  }
+
+  const notesEmptyHint =
+    '在「掩卷漫谈」中可切换至「盘全书脉络」一起回顾，或直接点击「生成读书笔记」，产出一份下次只花两分钟扫一眼就能完整回忆起全书讲了什么的记忆唤醒笔记。';
+
+  if (notes) {
+    $('notesTitleView').textContent =
+      notes.notesTitle || `《${book?.title || ''}》· 全书脉络与记忆唤醒笔记`;
+    const hasQuickBox = Boolean(notes.coreQuestion || notes.oneLiner);
+    $('notesQuickRecallBox').classList.toggle('hidden', !hasQuickBox);
+    $('notesCoreQuestion').textContent = notes.coreQuestion || '—';
+    $('notesOneLiner').textContent = notes.oneLiner || '—';
+    $('notesRenderedView').innerHTML = renderMarkdownProse(notes.notesMarkdown, notesEmptyHint);
+
+    $('notesTitleInput').value = notes.notesTitle || '';
+    $('notesQuestionInput').value = notes.coreQuestion || '';
+    $('notesOneLinerInput').value = notes.oneLiner || '';
+    $('notesMarkdownInput').value = notes.notesMarkdown || '';
+  } else {
+    $('notesTitleView').textContent = book
+      ? `《${book.title}》· 全书读书笔记`
+      : '尚未生成全书读书笔记';
+    $('notesQuickRecallBox').classList.add('hidden');
+    $('notesRenderedView').innerHTML = renderMarkdownProse('', notesEmptyHint);
   }
 }
 
@@ -1157,6 +1303,32 @@ function bindEvents() {
     }
   });
 
+  // Chat focus switcher (聊读后感 vs 盘全书脉络)
+  document.querySelectorAll('[data-chat-focus]').forEach((btn) => {
+    btn.addEventListener('click', async () => {
+      const nextFocus = btn.dataset.chatFocus;
+      if (nextFocus === state.chatFocus) return;
+      setChatFocus(nextFocus);
+      const session = getActiveSession();
+      const userTurnCount = session
+        ? session.messages.filter((m) => m.role === 'user').length
+        : 0;
+      if (state.activeBook && !state.isChatBusy && session && userTurnCount === 0) {
+        session.messages = [];
+        session.quickAnchors = [];
+        persistSessions();
+        renderChatStream();
+        await triggerCoReaderTurn();
+      } else {
+        showToast(
+          nextFocus === 'notes'
+            ? '已切换为「盘全书脉络」，也可点右上角「重新开聊」从头串一遍全书'
+            : '已切换为「聊读后感」探讨视角'
+        );
+      }
+    });
+  });
+
   // Highlights & restart chat
   $('toggleHighlightsBtn').addEventListener('click', () => {
     $('highlightsDrawer').classList.toggle('hidden');
@@ -1169,13 +1341,14 @@ function bindEvents() {
       quickAnchors: [],
       readyToSynthesize: false,
       reflection: state.sessions[bid]?.reflection || null,
+      bookNotes: state.sessions[bid]?.bookNotes || null,
     };
     persistSessions();
     renderChatStream();
     await triggerCoReaderTurn();
   });
 
-  // Chat send & synthesize
+  // Chat send, synthesize reflection, & generate recall-first book notes
   $('sendChatBtn').addEventListener('click', handleSendUserMessage);
   $('chatInput').addEventListener('keydown', (e) => {
     if (e.key === 'Enter' && !e.shiftKey && !e.isComposing) {
@@ -1185,6 +1358,74 @@ function bindEvents() {
   });
   $('synthesizeBtn').addEventListener('click', handleSynthesize);
   $('repolishBtn').addEventListener('click', handleSynthesize);
+  $('generateNotesBtn').addEventListener('click', handleGenerateNotes);
+  $('regenerateNotesBtn').addEventListener('click', handleGenerateNotes);
+
+  // Notes edit, copy, export
+  $('toggleNotesEditBtn').addEventListener('click', () => {
+    state.isEditingNotes = !state.isEditingNotes;
+    $('notesRawEditorWrap').classList.toggle('hidden', !state.isEditingNotes);
+    $('notesTitleView').classList.toggle('hidden', state.isEditingNotes);
+    $('notesQuickRecallBox').classList.toggle(
+      'hidden',
+      state.isEditingNotes ||
+        !Boolean(
+          getActiveSession()?.bookNotes?.coreQuestion ||
+            getActiveSession()?.bookNotes?.oneLiner
+        )
+    );
+    $('notesRenderedView').classList.toggle('hidden', state.isEditingNotes);
+    $('toggleNotesEditBtn').textContent = state.isEditingNotes ? '保存修改' : '编辑笔记';
+
+    if (!state.isEditingNotes) {
+      const session = getActiveSession();
+      if (session) {
+        if (!session.bookNotes) session.bookNotes = {};
+        session.bookNotes.notesTitle = $('notesTitleInput').value.trim();
+        session.bookNotes.coreQuestion = $('notesQuestionInput').value.trim();
+        session.bookNotes.oneLiner = $('notesOneLinerInput').value.trim();
+        session.bookNotes.notesMarkdown = $('notesMarkdownInput').value;
+        persistSessions();
+        renderReflectionOutputs();
+      }
+    }
+  });
+
+  $('copyNotesBtn').addEventListener('click', async () => {
+    const notes = getActiveSession()?.bookNotes;
+    if (!notes?.notesMarkdown) {
+      showToast('请先生成读书笔记');
+      return;
+    }
+    const header = [
+      `# ${notes.notesTitle || ''}`,
+      notes.coreQuestion ? `\n**核心追问**：${notes.coreQuestion}` : '',
+      notes.oneLiner ? `\n**三十秒底牌**：${notes.oneLiner}` : '',
+      '\n',
+    ]
+      .filter(Boolean)
+      .join('\n');
+    await navigator.clipboard.writeText(`${header}\n${notes.notesMarkdown}`);
+    showToast('已复制全书读书笔记 Markdown');
+  });
+
+  $('exportNotesMdBtn').addEventListener('click', () => {
+    const notes = getActiveSession()?.bookNotes;
+    if (!notes?.notesMarkdown) {
+      showToast('请先生成读书笔记');
+      return;
+    }
+    const bookName = (state.activeBook?.title || '读书笔记').replace(/[\\/:*?"<>|]/g, '');
+    const md = `# ${notes.notesTitle || bookName}\n\n- **核心追问**：${notes.coreQuestion || '—'}\n- **三十秒底牌**：${notes.oneLiner || '—'}\n\n---\n\n${notes.notesMarkdown}\n`;
+    const blob = new Blob([md], { type: 'text/markdown;charset=utf-8' });
+    const url = URL.createObjectURL(blob);
+    const a = document.createElement('a');
+    a.href = url;
+    a.download = `${bookName}-读书笔记.md`;
+    a.click();
+    URL.revokeObjectURL(url);
+    showToast('已导出读书笔记 .md 文件');
+  });
 
   // Essay edit, copy, export
   $('toggleEssayEditBtn').addEventListener('click', () => {

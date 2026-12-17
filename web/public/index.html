@@ -69,10 +69,13 @@
             </div>
           </button>
 
-          <!-- Clean 3-Mode Navigation -->
+          <!-- Clean 4-Mode Navigation -->
           <nav class="mode-nav" role="tablist" aria-label="功能视图">
             <button type="button" class="mode-tab active" data-view="chat" role="tab" aria-selected="true">
               掩卷漫谈
+            </button>
+            <button type="button" class="mode-tab" data-view="notes" role="tab" aria-selected="false">
+              读书笔记
             </button>
             <button type="button" class="mode-tab" data-view="moments" role="tab" aria-selected="false">
               朋友圈卡
@@ -86,9 +89,19 @@
         <!-- VIEW 1: Co-Reader Interactive Dialogue -->
         <section id="viewChat" class="view-pane">
           <div class="chat-subbar">
-            <button type="button" id="toggleHighlightsBtn" class="link-btn hidden">
-              <span id="highlightsChipLabel">查看热门划线</span>
-            </button>
+            <div class="chat-subbar-left">
+              <div class="focus-switch" role="group" aria-label="漫谈重心">
+                <button type="button" class="focus-pill active" data-chat-focus="reflection" title="深挖你独特的个人观点与推书视角">
+                  聊读后感
+                </button>
+                <button type="button" class="focus-pill" data-chat-focus="notes" title="拼图式共同回顾全书骨架、关键人物与记忆钩子">
+                  盘全书脉络
+                </button>
+              </div>
+              <button type="button" id="toggleHighlightsBtn" class="link-btn hidden">
+                <span id="highlightsChipLabel">查看热门划线</span>
+              </button>
+            </div>
             <button type="button" id="restartChatBtn" class="link-btn muted hidden">重新开聊</button>
           </div>
 
@@ -98,7 +111,7 @@
           </div>
 
           <div id="chatStream" class="chat-stream">
-            <div class="empty-hint">选择一本刚读完的书，把堵在嘴边的感触聊出来。</div>
+            <div class="empty-hint">选择一本刚读完的书，把堵在嘴边的感触聊出来，或一起盘清全书脉络。</div>
           </div>
 
           <div id="quickAnchorsBar" class="anchors-wrap hidden">
@@ -109,9 +122,12 @@
             <textarea
               id="chatInput"
               rows="2"
-              placeholder="随便聊聊你的直觉，哪怕只是半句模糊的感受（Enter 发送）…"
+              placeholder="随便聊聊你的直觉或印象最深的一段（Enter 发送）…"
             ></textarea>
             <div class="composer-bar">
+              <button type="button" id="generateNotesBtn" class="btn btn-ghost" disabled>
+                <span id="generateNotesBtnText">生成读书笔记</span>
+              </button>
               <button type="button" id="synthesizeBtn" class="btn btn-soft" disabled>
                 <span id="synthesizeBtnText">生成读后感</span>
               </button>
@@ -120,6 +136,46 @@
               </button>
             </div>
           </div>
+        </section>
+
+        <!-- VIEW 1B: Recall-First Full-Book Notes -->
+        <section id="viewNotes" class="view-pane hidden">
+          <div class="studio-toolbar">
+            <div class="toolbar-left">
+              <button type="button" id="toggleNotesEditBtn" class="btn btn-ghost">编辑笔记</button>
+              <button type="button" id="regenerateNotesBtn" class="btn btn-ghost">重新梳理</button>
+            </div>
+            <div class="toolbar-right">
+              <button type="button" id="copyNotesBtn" class="btn btn-ghost">复制笔记</button>
+              <button type="button" id="exportNotesMdBtn" class="btn btn-primary">导出 .md</button>
+            </div>
+          </div>
+
+          <article class="essay-article notes-sheet">
+            <h2 id="notesTitleView" class="essay-title">尚未生成全书读书笔记</h2>
+
+            <div id="notesQuickRecallBox" class="recall-summary-box hidden">
+              <div class="recall-row">
+                <span class="recall-tag">核心追问</span>
+                <p id="notesCoreQuestion"></p>
+              </div>
+              <div class="recall-row">
+                <span class="recall-tag">三十秒底牌</span>
+                <p id="notesOneLiner"></p>
+              </div>
+            </div>
+
+            <div id="notesRenderedView" class="essay-prose notes-prose">
+              <p class="muted">在「掩卷漫谈」中可切换至「盘全书脉络」一起回顾，或直接点击「生成读书笔记」，产出一份下次只花两分钟扫一眼就能完整回忆起全书讲了什么的记忆唤醒笔记。</p>
+            </div>
+
+            <div id="notesRawEditorWrap" class="essay-editor hidden">
+              <input type="text" id="notesTitleInput" class="input" placeholder="笔记标题" />
+              <input type="text" id="notesQuestionInput" class="input" placeholder="核心追问（一句话）" />
+              <textarea id="notesOneLinerInput" class="textarea" rows="2" placeholder="三十秒速览底牌"></textarea>
+              <textarea id="notesMarkdownInput" class="textarea" rows="14"></textarea>
+            </div>
+          </article>
         </section>
 
         <!-- VIEW 2: WeChat Moments Share Card (6 Radically Distinct Architectures) -->
