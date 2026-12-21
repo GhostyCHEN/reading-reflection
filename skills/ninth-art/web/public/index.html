@@ -60,7 +60,7 @@
           <span id="globalArchiveBtnText">归档 Obsidian</span>
         </button>
 
-        <button type="button" id="openShelfBtn" class="btn btn-ghost">
+        <button type="button" id="openShelfBtn" class="btn btn-ghost" title="打开书影游展柜 (⌘K / Ctrl+K)">
           <svg class="icon" viewBox="0 0 20 20" fill="none" aria-hidden="true">
             <path d="M4 5.5H16M4 10H16M4 14.5H11" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" />
           </svg>
@@ -275,6 +275,8 @@
             </div>
           </div>
 
+          <div id="stampEditorBar" class="stamp-editor-bar hidden"></div>
+
           <div id="cardStage" class="card-stage">
             <article id="momentsShareCard" class="share-card-root"></article>
             <div id="momentsCarouselWrap" class="carousel-stage-wrap hidden"></div>
@@ -345,8 +347,10 @@
           <button type="button" class="focus-pill" data-media-filter="screen" id="filterPillScreen">影视</button>
           <button type="button" class="focus-pill" data-media-filter="game" id="filterPillGame">游戏</button>
         </div>
-        <span class="badge-muted">支持免配置直接搜电影 / Switch / PS5 / Steam 游戏</span>
+        <span class="badge-muted">⌘K 呼出 · 支持免配置搜电影 / Switch / PS5 / Steam 游戏</span>
       </div>
+
+      <div id="shelfSourceStrip" class="source-status-strip"></div>
 
       <div id="shelfFlashbackBox" class="shelf-flashback-box hidden"></div>
 

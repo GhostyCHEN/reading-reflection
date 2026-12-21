@@ -1203,6 +1203,62 @@ export async function searchUnifiedMedia(keyword, mediaFilter = 'all', cfg = {})
 // ============================================================================
 // 6. SILENT DEEP PRE-PREP FOR SCREEN & GAMES (Community Highlights & Controversies)
 // ============================================================================
+async function fetchBangumiFullDetail(bgmId) {
+  if (!bgmId) return null;
+  const cacheKey = `bgm-full:${bgmId}`;
+  const cached = cacheGet(cacheKey);
+  if (cached) return cached;
+
+  try {
+    const [subRes, charRes] = await Promise.allSettled([
+      fetch(`https://api.bgm.tv/v0/subjects/${bgmId}`, {
+        headers: { 'User-Agent': BGM_UA, Accept: 'application/json' },
+        signal: AbortSignal.timeout(5_000),
+      }).then((r) => (r.ok ? r.json() : null)),
+      fetch(`https://api.bgm.tv/v0/subjects/${bgmId}/characters`, {
+        headers: { 'User-Agent': BGM_UA, Accept: 'application/json' },
+        signal: AbortSignal.timeout(4_500),
+      }).then((r) => (r.ok ? r.json() : [])),
+    ]);
+    const sub = subRes.status === 'fulfilled' ? subRes.value : null;
+    if (!sub) return null;
+    const chars =
+      charRes.status === 'fulfilled' && Array.isArray(charRes.value)
+        ? charRes.value
+            .slice(0, 8)
+            .map((c) => `${c.name}${c.relation ? `(${c.relation})` : ''}`)
+        : [];
+
+    const getInfo = (keys) => {
+      const hit = (sub.infobox || []).find((x) => keys.includes(x.key));
+      if (!hit) return '';
+      return Array.isArray(hit.value)
+        ? hit.value.map((v) => v.v).filter(Boolean).slice(0, 3).join(' / ')
+        : String(hit.value || '');
+    };
+
+    const normalizeHttps = (u) =>
+      String(u || '').replace(/^http:\/\/lain\.bgm\.tv/i, 'https://lain.bgm.tv');
+
+    return cacheSet(cacheKey, {
+      id: sub.id,
+      title: sub.name_cn || sub.name || '',
+      summary: sub.summary || '',
+      date: sub.date || '',
+      director: getInfo(['导演', '监督', '总导演']),
+      developer: getInfo(['开发', '游戏开发', '制作']),
+      platform: getInfo(['平台']),
+      ratingScore: sub.rating?.score ? String(sub.rating.score) : '',
+      ratingTotal: Number(sub.rating?.total || 0),
+      tags: (sub.tags || []).slice(0, 10),
+      characters: chars,
+      poster: normalizeHttps(sub.images?.large || sub.images?.common || ''),
+    });
+  } catch {
+    return null;
+  }
+}
+
 export async function prepScreenWork(body = {}, cfg = {}) {
   const title = body.title || '未命名影视';
   const kind = body.traktKind === 'show' ? 'show' : 'movie';
@@ -1272,15 +1328,27 @@ export async function prepScreenWork(body = {}, cfg = {}) {
     }
   }
 
-  // Also search Bangumi subject for Chinese community tags & rating summary
-  const bgmHits = await searchBangumiSubjects(title, [2, 6]);
-  const bgm = bgmHits[0];
-  const bgmTags = (bgm?.tags || []).slice(0, 8).map((t) => `${t.name}(${t.count})`);
+  // Search Bangumi subject and hydrate full Chinese details + characters
+  let bgmId = body.bgmId || '';
+  if (!bgmId) {
+    const bgmHits = await searchBangumiSubjects(title, [2, 6]);
+    if (bgmHits[0]?.id) bgmId = String(bgmHits[0].id);
+  }
+  const bgmFull = bgmId ? await fetchBangumiFullDetail(bgmId) : null;
+
+  const bgmTags = (bgmFull?.tags || []).slice(0, 8).map((t) => `${t.name}(${t.count})`);
   if (bgmTags.length) {
     popularHighlights.push({
       text: `观众高频共鸣标签：${bgmTags.join(' · ')}`,
-      count: bgm?.rating?.total || 100,
-      chapter: bgm?.rating?.score ? `社区均分 ${bgm.rating.score}` : '社区印象',
+      count: bgmFull?.ratingTotal || 100,
+      chapter: bgmFull?.ratingScore ? `社区均分 ${bgmFull.ratingScore}` : '社区印象',
+    });
+  }
+  if (bgmFull?.characters?.length && !tmdbMeta?.cast?.length) {
+    popularHighlights.push({
+      text: `核心出场角色：${bgmFull.characters.join('、')}`,
+      count: 95,
+      chapter: '角色谱系',
     });
   }
   if (tmdbMeta?.cast?.length) {
@@ -1291,9 +1359,9 @@ export async function prepScreenWork(body = {}, cfg = {}) {
     });
   }
 
-  const cover = tmdbMeta?.poster || body.cover || bgm?.images?.large || '';
+  const cover = tmdbMeta?.poster || body.cover || bgmFull?.poster || '';
   const backdrop = tmdbMeta?.backdrop || body.backdrop || cover;
-  const intro = tmdbMeta?.overview || body.intro || bgm?.summary || '';
+  const intro = tmdbMeta?.overview || body.intro || bgmFull?.summary || '';
   const category = tmdbMeta?.genres || body.category || '影视';
   const genre = detectTriMediaCircuit('screen', { category, title, intro });
 
@@ -1313,8 +1381,8 @@ export async function prepScreenWork(body = {}, cfg = {}) {
       itemId: body.itemId,
       mediaType: 'screen',
       title: tmdbMeta?.title || title,
-      creator: tmdbMeta?.director || body.creator || '',
-      year: tmdbMeta?.year || body.year || '',
+      creator: tmdbMeta?.director || bgmFull?.director || body.creator || '',
+      year: tmdbMeta?.year || bgmFull?.date?.slice(0, 4) || body.year || '',
       runtimeLabel: tmdbMeta?.runtimeLabel || body.runtimeLabel || '',
       cover,
       proxyCover: proxyImg(cover),
@@ -1326,8 +1394,8 @@ export async function prepScreenWork(body = {}, cfg = {}) {
       genreLabel: CIRCUIT_LABELS[genre],
       ratingPercent: tmdbMeta?.voteAverage
         ? `TMDB ${tmdbMeta.voteAverage}`
-        : bgm?.rating?.score
-          ? `评分 ${bgm.rating.score}`
+        : bgmFull?.ratingScore
+          ? `评分 ${bgmFull.ratingScore}`
           : '',
       myRating: body.myRating || '',
       tmdbId: body.tmdbId || '',
@@ -1336,7 +1404,7 @@ export async function prepScreenWork(body = {}, cfg = {}) {
     progress: {
       finishDate: body.finishedDate || new Date().toISOString().slice(0, 10),
     },
-    chapters: tmdbMeta?.cast || [],
+    chapters: tmdbMeta?.cast?.length ? tmdbMeta.cast : bgmFull?.characters || [],
     popularHighlights,
     myHighlights: [],
     myThoughts,
@@ -1414,14 +1482,26 @@ export async function prepGameWork(body = {}, cfg = {}) {
     }
   }
 
-  // Fallback / enrichment from Bangumi Games (essential for Nintendo Switch / Sony exclusives!)
-  const bgmGames = await searchBangumiSubjects(title, [4]);
-  const bgm = bgmGames[0];
-  if (bgm?.tags?.length) {
+  // Hydrate full Bangumi Game detail + characters (essential for Nintendo Switch / PS5 exclusives!)
+  let bgmId = body.bgmId || '';
+  if (!bgmId) {
+    const bgmGames = await searchBangumiSubjects(title, [4]);
+    if (bgmGames[0]?.id) bgmId = String(bgmGames[0].id);
+  }
+  const bgmFull = bgmId ? await fetchBangumiFullDetail(bgmId) : null;
+
+  if (bgmFull?.tags?.length) {
     popularHighlights.unshift({
-      text: `玩家核心标签：${bgm.tags.slice(0, 8).map((t) => t.name).join(' · ')}`,
-      count: bgm.rating?.total || 80,
-      chapter: bgm.rating?.score ? `Bangumi ${bgm.rating.score} 分` : '游戏基因',
+      text: `玩家核心标签：${bgmFull.tags.slice(0, 8).map((t) => t.name).join(' · ')}`,
+      count: bgmFull.ratingTotal || 80,
+      chapter: bgmFull.ratingScore ? `Bangumi ${bgmFull.ratingScore} 分` : '游戏基因',
+    });
+  }
+  if (bgmFull?.characters?.length) {
+    popularHighlights.push({
+      text: `主要角色谱系：${bgmFull.characters.join('、')}`,
+      count: 90,
+      chapter: '角色表',
     });
   }
 
@@ -1429,18 +1509,18 @@ export async function prepGameWork(body = {}, cfg = {}) {
     body.cover ||
     (appid
       ? `https://shared.cloudflare.steamstatic.com/store_item_assets/steam/apps/${appid}/library_600x900_2x.jpg`
-      : bgm?.images?.large || '');
+      : bgmFull?.poster || '');
   const backdrop =
     body.backdrop ||
     steamDetail?.headerImg ||
     (appid
       ? `https://shared.cloudflare.steamstatic.com/store_item_assets/steam/apps/${appid}/library_hero.jpg`
       : cover);
-  const intro = steamDetail?.shortDesc || body.intro || bgm?.summary || '';
+  const intro = steamDetail?.shortDesc || body.intro || bgmFull?.summary || '';
   const category = steamDetail?.genres || body.category || '电子游戏';
   const developer =
     steamDetail?.developers ||
-    (bgm?.infobox || []).find((x) => x.key === '开发')?.value ||
+    bgmFull?.developer ||
     body.creator ||
     '游戏工作室';
   const genre = detectTriMediaCircuit('game', { category, title, intro });
@@ -1462,7 +1542,7 @@ export async function prepGameWork(body = {}, cfg = {}) {
       mediaType: 'game',
       title: steamDetail?.name || title,
       creator: typeof developer === 'string' ? developer : String(body.creator || ''),
-      platform: body.platform || (appid ? 'Steam / PC' : 'Switch / PS5'),
+      platform: body.platform || bgmFull?.platform || (appid ? 'Steam / PC' : 'Switch / PS5'),
       playtimeHours: body.playtimeHours || 0,
       trophyProgress: body.trophyProgress || '',
       hasPlatinum: Boolean(body.hasPlatinum),
@@ -1474,12 +1554,12 @@ export async function prepGameWork(body = {}, cfg = {}) {
       category,
       genre,
       genreLabel: CIRCUIT_LABELS[genre],
-      ratingPercent: bgm?.rating?.score ? `玩家评分 ${bgm.rating.score}` : '',
+      ratingPercent: bgmFull?.ratingScore ? `玩家评分 ${bgmFull.ratingScore}` : '',
     },
     progress: {
       finishDate: body.finishedDate || new Date().toISOString().slice(0, 10),
     },
-    chapters: [],
+    chapters: bgmFull?.characters || [],
     popularHighlights,
     myHighlights: [],
     myThoughts,

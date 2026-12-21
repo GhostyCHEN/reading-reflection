@@ -211,6 +211,75 @@ function getActiveLexicon() {
   return MEDIA_UI_LEXICON[mType] || MEDIA_UI_LEXICON.book;
 }
 
+function getEffectiveWorkMeta() {
+  const work = state.activeWork || {};
+  const prepInfo = state.activePrep?.info || {};
+  const ov = getActiveSession()?.workOverrides || {};
+  const merged = { ...work, ...prepInfo };
+  for (const [k, v] of Object.entries(ov)) {
+    if (v !== undefined && v !== null && String(v).trim() !== '') {
+      merged[k] = v;
+    }
+  }
+  return merged;
+}
+
+function updateActiveHeaderSubtitle() {
+  const info = getEffectiveWorkMeta();
+  const prog = state.activePrep?.progress || {};
+  const lex = getActiveLexicon();
+  const parts = [
+    info.creator,
+    info.platform || '',
+    info.playtimeHours ? `实玩 ${info.playtimeHours}h` : '',
+    info.trophyProgress ? `奖杯 ${info.trophyProgress}` : '',
+    info.runtimeLabel || '',
+    info.myRating ? `我的评分 ${info.myRating}` : info.ratingPercent || '',
+    prog.finishDate || info.finishedDate ? `${prog.finishDate || info.finishedDate} ${lex.finishVerb}` : '',
+  ].filter(Boolean);
+  $('stageBookSub').textContent = parts.join(' · ') || '点击切换作品';
+}
+
+function switchSettingsTab(tabName) {
+  document.querySelectorAll('[data-settings-tab]').forEach((btn) => {
+    btn.classList.toggle('active', btn.dataset.settingsTab === tabName);
+  });
+  document.querySelectorAll('[data-settings-pane]').forEach((pane) => {
+    pane.classList.toggle('hidden', pane.dataset.settingsPane !== tabName);
+  });
+}
+
+function openSettings(defaultTab = 'screen') {
+  const c = state.config;
+  $('traktUsernameInput').value = c.traktUsername || '';
+  $('traktClientIdInput').value = c.traktClientId || '';
+  $('tmdbKeyInput').value = c.tmdbApiKey || '';
+  $('doubanIdInput').value = c.doubanUserId || '';
+  $('steamIdInput').value = c.steamId || '';
+  $('steamKeyInput').value = c.steamApiKey || '';
+  $('psnNpssoInput').value = c.psnNpsso || '';
+  $('wereadKeyInput').value = c.wereadApiKey || '';
+  $('authorSigInput').value = normalizeAuthorSig(c.authorName);
+  $('obsidianVaultInput').value = c.obsidianVaultRoot || '';
+  $('llmModeSelect').value = c.llmMode || 'claude-cli';
+  $('llmBaseUrlInput').value = c.llmBaseUrl || 'https://api.openai.com/v1';
+  $('llmModelInput').value = c.llmModel || 'gpt-4o';
+  $('customLlmFields').classList.toggle('hidden', $('llmModeSelect').value !== 'openai-compatible');
+  $('settingsFeedback').classList.add('hidden');
+  $('traktDeviceBox').classList.add('hidden');
+  renderDataSourceStatus();
+  switchSettingsTab(typeof defaultTab === 'string' ? defaultTab : 'screen');
+  $('settingsBackdrop').classList.remove('hidden');
+}
+
+function closeSettings() {
+  if (traktPollTimer) {
+    clearInterval(traktPollTimer);
+    traktPollTimer = null;
+  }
+  $('settingsBackdrop').classList.add('hidden');
+}
+
 const $ = (id) => document.getElementById(id);
 
 function escapeHtml(str) {
@@ -494,6 +563,36 @@ function renderDataSourceStatus() {
       : '公开主页填用户名 + Client ID 即可免授权同步';
     traktBadge.className = c.hasTraktOAuth ? 'field-hint ok' : 'field-hint';
   }
+  renderShelfSourceStrip();
+}
+
+function renderShelfSourceStrip() {
+  const strip = $('shelfSourceStrip');
+  if (!strip) return;
+  const c = state.config;
+  const sources = [
+    { label: '微信读书', connected: Boolean(c.hasWereadKey), tab: 'book' },
+    { label: 'Trakt', connected: Boolean(c.hasTrakt || c.hasTraktOAuth), tab: 'screen' },
+    { label: '豆瓣', connected: Boolean(c.doubanUserId), tab: 'screen' },
+    { label: 'Steam', connected: Boolean(c.hasSteam), tab: 'game' },
+    { label: 'PS5', connected: Boolean(c.hasPsn), tab: 'game' },
+  ];
+  strip.innerHTML = sources
+    .map(
+      (s) => `
+      <button type="button" class="src-badge-btn ${s.connected ? 'connected' : ''}" data-jump-tab="${s.tab}" title="${s.connected ? '已连接 · 点击管理' : '未配置 · 点击快速填入'}">
+        <span class="src-dot"></span>
+        <span>${escapeHtml(s.label)}</span>
+      </button>`
+    )
+    .join('');
+
+  strip.querySelectorAll('[data-jump-tab]').forEach((btn) => {
+    btn.addEventListener('click', () => {
+      $('shelfModal').classList.add('hidden');
+      openSettings(btn.dataset.jumpTab);
+    });
+  });
 }
 
 // ============================================================================
@@ -526,13 +625,31 @@ function renderShelfList() {
   });
 
   if (items.length === 0) {
+    const quickSamples =
+      state.mediaFilter === 'screen'
+        ? ['星际穿越', '沙丘2', '银翼杀手2049', '千与千寻']
+        : state.mediaFilter === 'game'
+          ? ['黑神话：悟空', '塞尔达传说 王国之泪', '极乐迪斯科', '艾尔登法环']
+          : [];
     const emptyGuide =
       state.mediaFilter === 'screen'
-        ? '尚未同步影视记录：可在右上角「数据源」配置 Trakt 或豆瓣 ID，也可直接在上方输入任意电影/剧集名回车免配置检索开聊！'
+        ? '尚未同步影视记录：点击上方状态徽章可配置 Trakt / 豆瓣，或点下方片名直接免配置体验散场漫谈：'
         : state.mediaFilter === 'game'
-          ? '尚未同步游戏记录：可在右上角「数据源」配置 Steam / PS5 (NPSSO) / 豆瓣，也可直接在上方输入任意 Switch / PS5 / Steam 游戏名回车免配置开聊！'
+          ? '尚未同步游戏记录：点击上方状态徽章可配置 Steam / PS5 / 豆瓣，或点下方游戏名直接免配置体验通关漫谈：'
           : '未找到匹配作品，可点击右侧「全网检索」直接搜索书、影、游开启共创。';
-    listEl.innerHTML = `<p class="muted" style="grid-column:1/-1;text-align:center;padding:28px 18px;">${escapeHtml(emptyGuide)}</p>`;
+    const sampleHtml =
+      !filterKw && quickSamples.length
+        ? `<div class="quick-sample-row">${quickSamples
+            .map(
+              (name) =>
+                `<button type="button" class="anchor-chip quick-sample-btn" data-sample-kw="${escapeHtml(name)}">试试《${escapeHtml(name)}》</button>`
+            )
+            .join('')}</div>`
+        : '';
+    listEl.innerHTML = `<div class="quick-sample-wrap"><p class="muted" style="margin:0;">${escapeHtml(emptyGuide)}</p>${sampleHtml}</div>`;
+    listEl.querySelectorAll('.quick-sample-btn').forEach((btn) => {
+      btn.addEventListener('click', () => runQuickMediaSearch(btn.dataset.sampleKw, state.mediaFilter));
+    });
     return;
   }
 
@@ -605,6 +722,44 @@ function updateThemePickerBar() {
     cnt === 0 ? '请勾选 2~5 部作品（可书+影+游混选）' : `已选 ${cnt} 部${cnt < 2 ? '（还差 1 部）' : ''}`;
   $('startThemeCurationBtn').disabled = cnt < 2 || state.isGeneratingTheme;
   $('openHistoryThemeBtn').classList.toggle('hidden', state.themeCurations.length === 0);
+}
+
+async function runQuickMediaSearch(keyword, mediaFilter = 'all') {
+  const kw = String(keyword || '').trim();
+  if (!kw) return;
+  $('shelfFilterInput').value = kw;
+  const box = $('searchResultsBar');
+  box.classList.remove('hidden');
+  box.innerHTML = `<span class="muted">正在免配置检索「${escapeHtml(kw)}」…</span>`;
+  try {
+    const data = await apiFetch('/api/search-media', {
+      method: 'POST',
+      body: JSON.stringify({ keyword: kw, mediaFilter }),
+    });
+    const results = data.results || [];
+    if (results.length === 0) {
+      box.innerHTML = `<span class="muted">暂未搜到「${escapeHtml(kw)}」，请换个关键词重试</span>`;
+      return;
+    }
+    const picked = results[0];
+    const entry = {
+      ...picked,
+      finishedDate: new Date().toISOString().slice(0, 10),
+      sortTs: Date.now(),
+    };
+    if (!state.shelfItems.some((x) => x.itemId === entry.itemId)) {
+      state.shelfItems.unshift(entry);
+      state.shelfCounts.all++;
+      state.shelfCounts[entry.mediaType] = (state.shelfCounts[entry.mediaType] || 0) + 1;
+    }
+    $('shelfFilterInput').value = '';
+    box.classList.add('hidden');
+    $('shelfModal').classList.add('hidden');
+    showToast(`已从全网匹配《${entry.title}》`);
+    await selectWork(entry);
+  } catch (err) {
+    box.innerHTML = `<span style="color:#DC2626;">${escapeHtml(err.message)}</span>`;
+  }
 }
 
 async function loadShelf(autoSelectFirst = true) {
@@ -707,21 +862,8 @@ async function selectWork(workMeta) {
 }
 
 function renderWorkHeaderPrep(prep) {
-  const info = prep.info || {};
-  const prog = prep.progress || {};
-  const lex = getActiveLexicon();
   morphUiForActiveMedia();
-
-  const parts = [
-    info.creator,
-    info.platform || '',
-    info.playtimeHours ? `实玩 ${info.playtimeHours}h` : '',
-    info.trophyProgress ? `奖杯 ${info.trophyProgress}` : '',
-    info.runtimeLabel || '',
-    info.myRating ? `我的评分 ${info.myRating}` : info.ratingPercent || '',
-    prog.finishDate ? `${prog.finishDate} ${lex.finishVerb}` : '',
-  ].filter(Boolean);
-  $('stageBookSub').textContent = parts.join(' · ');
+  updateActiveHeaderSubtitle();
 
   const popCount = (prep.popularHighlights || []).length;
   const myCount = (prep.myHighlights || []).length + (prep.myThoughts || []).length;
@@ -1242,7 +1384,7 @@ function normalizeAuthorSig(name) {
 
 function getShareCardViewModel() {
   const work = state.activeWork;
-  const prepInfo = state.activePrep?.info || {};
+  const eff = getEffectiveWorkMeta();
   const session = getActiveSession();
   const ref = session?.reflection;
   const lex = getActiveLexicon();
@@ -1250,9 +1392,9 @@ function getShareCardViewModel() {
 
   const rawTitle = (work?.title || '选择作品').replace(/^[《]|[》]$/g, '');
   const shortSlipTitle = rawTitle.split(/[：:—-]/)[0].trim() || rawTitle;
-  const coverUrl = prepInfo.proxyCover || work?.proxyCover || '';
-  const backdropUrl = prepInfo.proxyBackdrop || work?.proxyBackdrop || coverUrl;
-  const creator = prepInfo.creator || work?.creator || '第九艺术';
+  const coverUrl = eff.proxyCover || work?.proxyCover || '';
+  const backdropUrl = eff.proxyBackdrop || work?.proxyBackdrop || coverUrl;
+  const creator = eff.creator || work?.creator || '第九艺术';
   const dateLabel =
     state.activePrep?.progress?.finishDate ||
     work?.finishedDate ||
@@ -1286,26 +1428,29 @@ function getShareCardViewModel() {
   // Build media-specific ticket stub / completion plaque metadata
   let specLeft = '';
   let specRight = '';
+  const platformName = String(eff.platform || '').trim();
+  const playtimeHours = eff.playtimeHours ? String(eff.playtimeHours).trim() : '';
+  const trophyProgress = String(eff.trophyProgress || '').trim();
+
   if (mType === 'screen') {
     specLeft = [
       'CINEMA TICKET',
-      prepInfo.year || work?.year || '',
-      prepInfo.runtimeLabel || work?.runtimeLabel || '院线/流媒体',
+      eff.year || '',
+      eff.runtimeLabel || '院线 / 流媒体',
     ]
       .filter(Boolean)
       .join(' · ');
-    specRight = prepInfo.myRating || work?.myRating || prepInfo.ratingPercent || `${dateLabel} 观毕`;
+    specRight = eff.myRating || eff.ratingPercent || `${dateLabel} 观毕`;
   } else if (mType === 'game') {
-    const hrs = prepInfo.playtimeHours || work?.playtimeHours;
-    const trophy = prepInfo.trophyProgress || work?.trophyProgress;
     specLeft = [
-      prepInfo.platform || work?.platform || 'GAME CLEAR',
-      hrs ? `实玩 ${hrs}h` : '已体验',
+      platformName || 'GAME CLEAR',
+      playtimeHours ? `实玩 ${playtimeHours}h` : '已体验',
     ]
       .filter(Boolean)
       .join(' · ');
-    specRight = trophy
-      ? `${prepInfo.hasPlatinum || work?.hasPlatinum ? '白金达成 · ' : ''}成就 ${trophy}`
+    const hasPlatMark = Boolean(eff.hasPlatinum) || /白金|100%/.test(trophyProgress);
+    specRight = trophyProgress
+      ? `${hasPlatMark && !trophyProgress.includes('白金') ? '白金 · ' : ''}成就 ${trophyProgress}`
       : `${dateLabel} 通关`;
   }
 
@@ -1328,6 +1473,8 @@ function getShareCardViewModel() {
     quote,
     showQuote,
     target,
+    platformName,
+    playtimeHours,
     specLeft,
     specRight,
   };
@@ -1340,13 +1487,96 @@ function renderCoverBox(vm, extraClass = '') {
   return `<div class="sc-book-3d ${extraClass}">${inner}</div>`;
 }
 
+function getPlatformChipClass(platformStr) {
+  const p = String(platformStr || '').toLowerCase();
+  if (p.includes('ps') || p.includes('playstation')) return 'plat-ps5';
+  if (p.includes('switch') || p.includes('ns') || p.includes('nintendo')) return 'plat-switch';
+  if (p.includes('steam') || p.includes('pc')) return 'plat-steam';
+  if (p.includes('xbox')) return 'plat-xbox';
+  return '';
+}
+
 function renderMediaSpecStrip(vm) {
   if (!vm.specLeft && !vm.specRight) return '';
+  if (vm.mediaType === 'screen') {
+    return `
+      <div class="media-spec-strip is-screen">
+        <span><strong>${escapeHtml(vm.specLeft)}</strong></span>
+        <span>${escapeHtml(vm.specRight)}</span>
+      </div>`;
+  }
+  if (vm.mediaType === 'game') {
+    const plat = vm.platformName || 'GAME';
+    const platCls = getPlatformChipClass(plat);
+    const hrsTxt = vm.playtimeHours ? `实玩 ${vm.playtimeHours}h` : '通关印记';
+    return `
+      <div class="media-spec-strip is-game">
+        <span><span class="plat-chip ${platCls}">${escapeHtml(plat)}</span><strong>${escapeHtml(hrsTxt)}</strong></span>
+        <span>${escapeHtml(vm.specRight)}</span>
+      </div>`;
+  }
   return `
     <div class="media-spec-strip">
       <span><strong>${escapeHtml(vm.specLeft)}</strong></span>
       <span>${escapeHtml(vm.specRight)}</span>
     </div>`;
+}
+
+function renderStampEditorBar() {
+  const bar = $('stampEditorBar');
+  if (!bar) return;
+  const work = state.activeWork;
+  if (!work || (work.mediaType !== 'game' && work.mediaType !== 'screen')) {
+    bar.classList.add('hidden');
+    bar.innerHTML = '';
+    bar.dataset.workId = '';
+    return;
+  }
+  if (bar.dataset.workId === work.itemId && document.activeElement && bar.contains(document.activeElement)) {
+    return;
+  }
+  bar.dataset.workId = work.itemId;
+
+  const eff = getEffectiveWorkMeta();
+  const applyOverride = (field, rawVal) => {
+    const session = getActiveSession();
+    if (!session) return;
+    if (!session.workOverrides) session.workOverrides = {};
+    session.workOverrides[field] = String(rawVal || '').trim();
+    persistSessions();
+    updateActiveHeaderSubtitle();
+    renderShareCard();
+  };
+
+  bar.classList.remove('hidden');
+  if (work.mediaType === 'game') {
+    const curPlat = eff.platform || 'Switch';
+    const options = ['PS5', 'Switch', 'Steam', 'PC', 'Xbox'];
+    if (curPlat && !options.includes(curPlat)) options.unshift(curPlat);
+    bar.innerHTML = `
+      <span class="stamp-label">通关铭牌：</span>
+      <select id="stampPlatformInput" class="stamp-mini-input" aria-label="游玩平台">
+        ${options.map((p) => `<option value="${escapeHtml(p)}" ${p === curPlat ? 'selected' : ''}>${escapeHtml(p)}</option>`).join('')}
+      </select>
+      <span class="stamp-label">时长(h)</span>
+      <input id="stampHoursInput" type="number" step="0.5" min="0" class="stamp-mini-input" style="width:76px;" placeholder="如 68" value="${escapeHtml(eff.playtimeHours || '')}" />
+      <span class="stamp-label">成就/奖杯</span>
+      <input id="stampTrophyInput" type="text" class="stamp-mini-input wide" placeholder="如 100% 白金 / 全收集" value="${escapeHtml(eff.trophyProgress || '')}" />
+    `;
+    $('stampPlatformInput').addEventListener('change', (e) => applyOverride('platform', e.target.value));
+    $('stampHoursInput').addEventListener('input', (e) => applyOverride('playtimeHours', e.target.value));
+    $('stampTrophyInput').addEventListener('input', (e) => applyOverride('trophyProgress', e.target.value));
+  } else {
+    bar.innerHTML = `
+      <span class="stamp-label">电影票根：</span>
+      <span class="stamp-label">评分</span>
+      <input id="stampRatingInput" type="text" class="stamp-mini-input" placeholder="如 9.5/10" value="${escapeHtml(eff.myRating || '')}" />
+      <span class="stamp-label">规格/时长</span>
+      <input id="stampRuntimeInput" type="text" class="stamp-mini-input wide" placeholder="如 IMAX · 169 分钟" value="${escapeHtml(eff.runtimeLabel || '')}" />
+    `;
+    $('stampRatingInput').addEventListener('input', (e) => applyOverride('myRating', e.target.value));
+    $('stampRuntimeInput').addEventListener('input', (e) => applyOverride('runtimeLabel', e.target.value));
+  }
 }
 
 function renderShareCard() {
@@ -1541,6 +1771,7 @@ function renderReflectionOutputs() {
   const lex = getActiveLexicon();
 
   renderShareCard();
+  renderStampEditorBar();
 
   if (ref) {
     $('essayTitleView').textContent = ref.essayTitle || `评《${work?.title || ''}》`;
@@ -1883,6 +2114,7 @@ function bindEvents() {
   // Showcase modal & media filter pills
   const openShelf = () => {
     $('searchResultsBar').classList.add('hidden');
+    renderShelfSourceStrip();
     $('shelfModal').classList.remove('hidden');
     $('shelfFilterInput').focus();
   };
@@ -1891,6 +2123,25 @@ function bindEvents() {
   $('closeShelfBtn').addEventListener('click', () => $('shelfModal').classList.add('hidden'));
   $('shelfModal').addEventListener('click', (e) => {
     if (e.target === $('shelfModal')) $('shelfModal').classList.add('hidden');
+  });
+
+  // Global keyboard shortcuts: Cmd/Ctrl+K toggles Showcase; Esc closes active modal
+  document.addEventListener('keydown', (e) => {
+    if ((e.metaKey || e.ctrlKey) && e.key.toLowerCase() === 'k') {
+      e.preventDefault();
+      if ($('shelfModal').classList.contains('hidden')) openShelf();
+      else $('shelfModal').classList.add('hidden');
+      return;
+    }
+    if (e.key === 'Escape') {
+      if (!$('settingsBackdrop').classList.contains('hidden')) {
+        closeSettings();
+      } else if (!$('themeCurationModal').classList.contains('hidden')) {
+        $('themeCurationModal').classList.add('hidden');
+      } else if (!$('shelfModal').classList.contains('hidden')) {
+        $('shelfModal').classList.add('hidden');
+      }
+    }
   });
 
   document.querySelectorAll('[data-media-filter]').forEach((btn) => {
@@ -2100,6 +2351,7 @@ function bindEvents() {
       quickAnchors: [],
       readyToSynthesize: false,
       genreOverride: prev.genreOverride || null,
+      workOverrides: prev.workOverrides || null,
       reflection: prev.reflection || null,
       bookNotes: prev.bookNotes || null,
     };
@@ -2185,8 +2437,7 @@ function bindEvents() {
     const reflection = session?.reflection || null;
     const lex = getActiveLexicon();
     const workMeta = {
-      ...(state.activeWork || {}),
-      ...(state.activePrep?.info || {}),
+      ...getEffectiveWorkMeta(),
       finishedDate:
         state.activePrep?.progress?.finishDate ||
         state.activeWork?.finishedDate ||
@@ -2416,49 +2667,9 @@ function bindEvents() {
   });
 
   // Tabbed Settings Modal + Trakt 8-char Device Code Flow
-  const switchSettingsTab = (tabName) => {
-    document.querySelectorAll('[data-settings-tab]').forEach((btn) => {
-      btn.classList.toggle('active', btn.dataset.settingsTab === tabName);
-    });
-    document.querySelectorAll('[data-settings-pane]').forEach((pane) => {
-      pane.classList.toggle('hidden', pane.dataset.settingsPane !== tabName);
-    });
-  };
-
   document.querySelectorAll('[data-settings-tab]').forEach((btn) => {
     btn.addEventListener('click', () => switchSettingsTab(btn.dataset.settingsTab));
   });
-
-  const openSettings = (defaultTab = 'screen') => {
-    const c = state.config;
-    $('traktUsernameInput').value = c.traktUsername || '';
-    $('traktClientIdInput').value = c.traktClientId || '';
-    $('tmdbKeyInput').value = c.tmdbApiKey || '';
-    $('doubanIdInput').value = c.doubanUserId || '';
-    $('steamIdInput').value = c.steamId || '';
-    $('steamKeyInput').value = c.steamApiKey || '';
-    $('psnNpssoInput').value = c.psnNpsso || '';
-    $('wereadKeyInput').value = c.wereadApiKey || '';
-    $('authorSigInput').value = normalizeAuthorSig(c.authorName);
-    $('obsidianVaultInput').value = c.obsidianVaultRoot || '';
-    $('llmModeSelect').value = c.llmMode || 'claude-cli';
-    $('llmBaseUrlInput').value = c.llmBaseUrl || 'https://api.openai.com/v1';
-    $('llmModelInput').value = c.llmModel || 'gpt-4o';
-    $('customLlmFields').classList.toggle('hidden', $('llmModeSelect').value !== 'openai-compatible');
-    $('settingsFeedback').classList.add('hidden');
-    $('traktDeviceBox').classList.add('hidden');
-    renderDataSourceStatus();
-    switchSettingsTab(typeof defaultTab === 'string' ? defaultTab : 'screen');
-    $('settingsBackdrop').classList.remove('hidden');
-  };
-
-  const closeSettings = () => {
-    if (traktPollTimer) {
-      clearInterval(traktPollTimer);
-      traktPollTimer = null;
-    }
-    $('settingsBackdrop').classList.add('hidden');
-  };
 
   $('openSettingsBtn').addEventListener('click', () => openSettings('screen'));
   $('closeSettingsBtn').addEventListener('click', closeSettings);
@@ -2560,7 +2771,9 @@ function bindEvents() {
       fb.classList.remove('hidden');
 
       await loadShelf(true);
-      setTimeout(closeSettings, 650);
+      const c = state.shelfCounts;
+      fb.textContent = `✓ 已保存并同步：书籍 ${c.book} · 影视 ${c.screen} · 游戏 ${c.game}`;
+      setTimeout(closeSettings, 950);
     } catch (err) {
       fb.className = 'feedback err';
       fb.textContent = err.message;
