@@ -2865,3 +2865,81 @@ select:focus-visible {
   object-fit: cover;
   display: block;
 }
+
+/* Settings: Keyless Badges, Collapsible OAuth, Diagnostics & Local Importer */
+.keyless-pill {
+  display: inline-block;
+  margin-left: 6px;
+  padding: 1px 7px;
+  border-radius: 999px;
+  background: rgba(23, 160, 93, 0.12);
+  color: var(--ok);
+  font-style: normal;
+  font-size: 11px;
+  font-weight: 600;
+}
+
+.advanced-auth-box {
+  border: 1px solid var(--border);
+  border-radius: 10px;
+  padding: 9px 12px;
+  background: var(--bg-subtle);
+}
+.advanced-auth-box summary {
+  font-size: 12.5px;
+  font-weight: 600;
+  color: var(--ink-secondary);
+  cursor: pointer;
+  user-select: none;
+}
+.advanced-auth-inner {
+  margin-top: 11px;
+  display: flex;
+  flex-direction: column;
+  gap: 11px;
+}
+
+.import-box {
+  padding: 11px 12px;
+  border: 1px dashed var(--border);
+  border-radius: 10px;
+  background: var(--bg-subtle);
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
+.import-box-head {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  font-size: 12.5px;
+}
+
+.diag-list {
+  display: flex;
+  flex-direction: column;
+  gap: 5px;
+  padding: 10px 12px;
+  border-radius: 10px;
+  background: var(--bg-subtle);
+  border: 1px solid var(--border);
+  font-size: 12px;
+}
+.diag-row {
+  display: flex;
+  align-items: flex-start;
+  justify-content: space-between;
+  gap: 8px;
+}
+.diag-row .diag-name {
+  font-weight: 600;
+  white-space: nowrap;
+}
+.diag-row .diag-msg {
+  text-align: right;
+  color: var(--ink-secondary);
+  line-height: 1.45;
+}
+.diag-row.is-ok .diag-msg { color: var(--ok); }
+.diag-row.is-warn .diag-msg { color: #B45309; }
+.diag-row.is-error .diag-msg { color: #DC2626; }

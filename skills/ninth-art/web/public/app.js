@@ -101,12 +101,17 @@ const state = {
     hasPsn: false,
     wereadApiKey: '',
     traktClientId: '',
+    traktClientSecret: '',
     traktUsername: '',
     tmdbApiKey: '',
     doubanUserId: '',
+    bangumiUsername: '',
+    letterboxdUsername: '',
     steamApiKey: '',
     steamId: '',
+    hasSteamKey: false,
     psnNpsso: '',
+    hasPsnRefresh: false,
     llmMode: 'claude-cli',
     llmBaseUrl: 'https://api.openai.com/v1',
     llmModel: 'gpt-4o',
@@ -253,8 +258,11 @@ function openSettings(defaultTab = 'screen') {
   const c = state.config;
   $('traktUsernameInput').value = c.traktUsername || '';
   $('traktClientIdInput').value = c.traktClientId || '';
+  $('traktClientSecretInput').value = c.traktClientSecret || '';
   $('tmdbKeyInput').value = c.tmdbApiKey || '';
   $('doubanIdInput').value = c.doubanUserId || '';
+  $('bangumiUsernameInput').value = c.bangumiUsername || '';
+  $('letterboxdUsernameInput').value = c.letterboxdUsername || '';
   $('steamIdInput').value = c.steamId || '';
   $('steamKeyInput').value = c.steamApiKey || '';
   $('psnNpssoInput').value = c.psnNpsso || '';
@@ -266,6 +274,7 @@ function openSettings(defaultTab = 'screen') {
   $('llmModelInput').value = c.llmModel || 'gpt-4o';
   $('customLlmFields').classList.toggle('hidden', $('llmModeSelect').value !== 'openai-compatible');
   $('settingsFeedback').classList.add('hidden');
+  $('sourceDiagList').classList.add('hidden');
   $('traktDeviceBox').classList.add('hidden');
   renderDataSourceStatus();
   switchSettingsTab(typeof defaultTab === 'string' ? defaultTab : 'screen');
@@ -536,9 +545,9 @@ function applyCardSkin(skin) {
 function renderDataSourceStatus() {
   const c = state.config;
   const connectedCount = [
-    c.hasWereadKey,
-    c.hasTrakt || Boolean(c.doubanUserId),
-    c.hasSteam || c.hasPsn,
+    c.hasWereadKey || Boolean(c.doubanUserId) || Boolean(c.bangumiUsername),
+    c.hasTrakt || Boolean(c.doubanUserId) || Boolean(c.bangumiUsername) || Boolean(c.letterboxdUsername),
+    c.hasSteam || c.hasPsn || Boolean(c.doubanUserId) || Boolean(c.bangumiUsername),
   ].filter(Boolean).length;
 
   $('apiStatusDot').classList.toggle('online', connectedCount > 0);
@@ -559,9 +568,14 @@ function renderDataSourceStatus() {
   const traktBadge = $('traktAuthBadge');
   if (traktBadge) {
     traktBadge.textContent = c.hasTraktOAuth
-      ? '✓ 已完成私密设备码 OAuth 授权'
-      : '公开主页填用户名 + Client ID 即可免授权同步';
+      ? '✓ 已完成设备码授权（24h 到期自动续期）'
+      : '填好 Client ID 后点此授权（支持 2025+ PKCE 应用）';
     traktBadge.className = c.hasTraktOAuth ? 'field-hint ok' : 'field-hint';
+  }
+  const psnHint = $('psnAuthHint');
+  if (psnHint && c.hasPsnRefresh) {
+    psnHint.className = 'field-hint ok';
+    psnHint.textContent = '✓ 已缓存 2 个月长效 PSN Refresh Token，后续免重复取 npsso。';
   }
   renderShelfSourceStrip();
 }
@@ -572,15 +586,17 @@ function renderShelfSourceStrip() {
   const c = state.config;
   const sources = [
     { label: '微信读书', connected: Boolean(c.hasWereadKey), tab: 'book' },
+    { label: '豆瓣(免Key)', connected: Boolean(c.doubanUserId), tab: 'screen' },
+    { label: 'Bangumi(免Key)', connected: Boolean(c.bangumiUsername), tab: 'screen' },
+    { label: 'Letterboxd', connected: Boolean(c.letterboxdUsername), tab: 'screen' },
     { label: 'Trakt', connected: Boolean(c.hasTrakt || c.hasTraktOAuth), tab: 'screen' },
-    { label: '豆瓣', connected: Boolean(c.doubanUserId), tab: 'screen' },
     { label: 'Steam', connected: Boolean(c.hasSteam), tab: 'game' },
     { label: 'PS5', connected: Boolean(c.hasPsn), tab: 'game' },
   ];
   strip.innerHTML = sources
     .map(
       (s) => `
-      <button type="button" class="src-badge-btn ${s.connected ? 'connected' : ''}" data-jump-tab="${s.tab}" title="${s.connected ? '已连接 · 点击管理' : '未配置 · 点击快速填入'}">
+      <button type="button" class="src-badge-btn ${s.connected ? 'connected' : ''}" data-jump-tab="${s.tab}" title="${s.connected ? '已配置 · 点击管理' : '未配置 · 点击快速填入'}">
         <span class="src-dot"></span>
         <span>${escapeHtml(s.label)}</span>
       </button>`
@@ -768,16 +784,19 @@ async function loadShelf(autoSelectFirst = true) {
     const data = await apiFetch('/api/shelf');
     state.shelfItems = data.items || [];
     state.shelfCounts = data.counts || { all: state.shelfItems.length, book: 0, screen: 0, game: 0 };
+    state.lastSourceErrors = data.sourceErrors || {};
     $('shelfCountBadge').textContent = `共 ${state.shelfCounts.all} 部完结作品`;
     renderShelfList();
 
     if (autoSelectFirst && state.shelfItems.length > 0 && !state.activeWork) {
       await selectWork(state.shelfItems[0]);
     }
+    return data;
   } catch (err) {
     $('shelfCountBadge').textContent = '离线模式';
     renderShelfList();
     showToast(err.message);
+    return null;
   }
 }
 
@@ -2694,6 +2713,7 @@ function bindEvents() {
 
   $('traktDeviceAuthBtn').addEventListener('click', async () => {
     const cid = $('traktClientIdInput').value.trim();
+    const csec = $('traktClientSecretInput').value.trim();
     if (!cid) {
       showToast('请先填入 Trakt Client ID');
       return;
@@ -2715,7 +2735,11 @@ function bindEvents() {
         try {
           const poll = await apiFetch('/api/trakt/device-poll', {
             method: 'POST',
-            body: JSON.stringify({ traktClientId: cid, deviceCode: codeData.device_code }),
+            body: JSON.stringify({
+              traktClientId: cid,
+              traktClientSecret: csec,
+              deviceCode: codeData.device_code,
+            }),
           });
           if (!poll.pending && poll.ok) {
             clearInterval(traktPollTimer);
@@ -2724,13 +2748,98 @@ function bindEvents() {
             renderDataSourceStatus();
             box.innerHTML = '<span style="color:var(--ok);font-weight:600;">✓ Trakt 设备码授权成功！</span>';
           }
-        } catch {
+        } catch (pollErr) {
           clearInterval(traktPollTimer);
           traktPollTimer = null;
+          box.innerHTML = `<span style="color:#DC2626;">${escapeHtml(pollErr.message)}</span>`;
         }
       }, (Number(codeData.interval) || 5) * 1000);
     } catch (err) {
       box.innerHTML = `<span style="color:#DC2626;">${escapeHtml(err.message)}</span>`;
+    }
+  });
+
+  const collectSettingsPayload = () => ({
+    traktUsername: $('traktUsernameInput').value.trim(),
+    traktClientId: $('traktClientIdInput').value.trim(),
+    traktClientSecret: $('traktClientSecretInput').value.trim(),
+    tmdbApiKey: $('tmdbKeyInput').value.trim(),
+    doubanUserId: $('doubanIdInput').value.trim(),
+    bangumiUsername: $('bangumiUsernameInput').value.trim(),
+    letterboxdUsername: $('letterboxdUsernameInput').value.trim(),
+    steamId: $('steamIdInput').value.trim(),
+    steamApiKey: $('steamKeyInput').value.trim(),
+    psnNpsso: $('psnNpssoInput').value.trim(),
+    wereadApiKey: $('wereadKeyInput').value.trim(),
+    authorName: $('authorSigInput').value.trim() || '第九艺术札记',
+    obsidianVaultRoot: $('obsidianVaultInput').value.trim(),
+    llmMode: $('llmModeSelect').value,
+    llmBaseUrl: $('llmBaseUrlInput').value.trim(),
+    llmModel: $('llmModelInput').value.trim(),
+    llmApiKey: $('llmApiKeyInput').value.trim(),
+  });
+
+  $('testSourcesBtn').addEventListener('click', async () => {
+    const btn = $('testSourcesBtn');
+    const diagBox = $('sourceDiagList');
+    btn.disabled = true;
+    btn.textContent = '逐源实测中…';
+    diagBox.classList.remove('hidden');
+    diagBox.innerHTML = '<div class="muted">正在实时检测已填数据源连通性与授权状态…</div>';
+    try {
+      const { checks } = await apiFetch('/api/test-sources', {
+        method: 'POST',
+        body: JSON.stringify(collectSettingsPayload()),
+      });
+      const activeChecks = (checks || []).filter((c) => c.status !== 'unconfigured');
+      if (activeChecks.length === 0) {
+        diagBox.innerHTML = '<div class="muted">当前尚未填写任何数据源，建议先填免 Key 的「豆瓣 ID」或「Bangumi 用户名」。</div>';
+      } else {
+        diagBox.innerHTML = activeChecks
+          .map(
+            (c) => `
+            <div class="diag-row is-${escapeHtml(c.status)}">
+              <span class="diag-name">${escapeHtml(c.label)}</span>
+              <span class="diag-msg">${escapeHtml(c.message)}</span>
+            </div>`
+          )
+          .join('');
+      }
+    } catch (err) {
+      diagBox.innerHTML = `<div style="color:#DC2626;">${escapeHtml(err.message)}</div>`;
+    } finally {
+      btn.disabled = false;
+      btn.textContent = '测试各源连接';
+    }
+  });
+
+  $('importRecordsBtn').addEventListener('click', async () => {
+    const inp = $('importFileInput');
+    const file = inp?.files?.[0];
+    if (!file) {
+      showToast('请先选择本地 CSV 或 JSON 导出文件');
+      return;
+    }
+    const btn = $('importRecordsBtn');
+    btn.disabled = true;
+    btn.textContent = '导入中…';
+    try {
+      const rawText = await file.text();
+      const res = await apiFetch('/api/import-records', {
+        method: 'POST',
+        body: JSON.stringify({
+          rawText,
+          defaultMediaType: $('importDefaultType').value,
+        }),
+      });
+      await loadShelf(true);
+      showToast(`已成功导入 ${res.added} 条记录到三栖展柜`);
+      inp.value = '';
+    } catch (err) {
+      showToast(err.message);
+    } finally {
+      btn.disabled = false;
+      btn.textContent = '导入';
     }
   });
 
@@ -2745,22 +2854,7 @@ function bindEvents() {
     try {
       const data = await apiFetch('/api/config', {
         method: 'POST',
-        body: JSON.stringify({
-          traktUsername: $('traktUsernameInput').value.trim(),
-          traktClientId: $('traktClientIdInput').value.trim(),
-          tmdbApiKey: $('tmdbKeyInput').value.trim(),
-          doubanUserId: $('doubanIdInput').value.trim(),
-          steamId: $('steamIdInput').value.trim(),
-          steamApiKey: $('steamKeyInput').value.trim(),
-          psnNpsso: $('psnNpssoInput').value.trim(),
-          wereadApiKey: $('wereadKeyInput').value.trim(),
-          authorName: $('authorSigInput').value.trim() || '第九艺术札记',
-          obsidianVaultRoot: $('obsidianVaultInput').value.trim(),
-          llmMode: $('llmModeSelect').value,
-          llmBaseUrl: $('llmBaseUrlInput').value.trim(),
-          llmModel: $('llmModelInput').value.trim(),
-          llmApiKey: $('llmApiKeyInput').value.trim(),
-        }),
+        body: JSON.stringify(collectSettingsPayload()),
       });
       state.config = { ...state.config, ...data };
       renderDataSourceStatus();
@@ -2770,10 +2864,17 @@ function bindEvents() {
       fb.textContent = '设置已保存，正在刷新三栖展柜…';
       fb.classList.remove('hidden');
 
-      await loadShelf(true);
+      const shelfRes = await loadShelf(true);
       const c = state.shelfCounts;
-      fb.textContent = `✓ 已保存并同步：书籍 ${c.book} · 影视 ${c.screen} · 游戏 ${c.game}`;
-      setTimeout(closeSettings, 950);
+      const errEntries = Object.entries(shelfRes?.sourceErrors || {});
+      if (errEntries.length > 0) {
+        fb.className = 'feedback err';
+        fb.textContent = `已同步 书籍 ${c.book} · 影视 ${c.screen} · 游戏 ${c.game}；部分源异常：${errEntries.map(([k, m]) => `${k}: ${m}`).join('；')}`;
+      } else {
+        fb.className = 'feedback ok';
+        fb.textContent = `✓ 已保存并同步：书籍 ${c.book} · 影视 ${c.screen} · 游戏 ${c.game}`;
+        setTimeout(closeSettings, 950);
+      }
     } catch (err) {
       fb.className = 'feedback err';
       fb.textContent = err.message;

@@ -399,53 +399,74 @@
       </div>
 
       <div class="settings-tabs" role="tablist">
-        <button type="button" class="settings-tab-btn active" data-settings-tab="screen">影视 · Trakt/豆瓣</button>
+        <button type="button" class="settings-tab-btn active" data-settings-tab="screen">影视 · 免Key/Trakt</button>
         <button type="button" class="settings-tab-btn" data-settings-tab="game">游戏 · Steam/PS5</button>
         <button type="button" class="settings-tab-btn" data-settings-tab="book">书籍 · 微信读书</button>
-        <button type="button" class="settings-tab-btn" data-settings-tab="general">Obsidian & AI</button>
+        <button type="button" class="settings-tab-btn" data-settings-tab="general">导入 · Obsidian/AI</button>
       </div>
 
       <form id="settingsForm" class="settings-form">
-        <!-- TAB 1: Screen (Trakt + TMDB + Douban) -->
+        <!-- TAB 1: Screen (Zero-Key Douban Rexxar / Bangumi / Letterboxd FIRST, then Trakt OAuth) -->
         <div class="settings-pane" data-settings-pane="screen">
           <label class="form-field">
-            <span>Trakt 用户名（公开主页填用户名 + Client ID 即可同步）</span>
-            <input type="text" id="traktUsernameInput" class="input" placeholder="例如：ghosty" autocomplete="off" />
+            <span>豆瓣 ID 或主页链接 <em class="keyless-pill">免 Key · 书影游三栖推荐</em></span>
+            <input type="text" id="doubanIdInput" class="input" placeholder="填 ID 或直接粘贴 https://www.douban.com/people/xxx/" autocomplete="off" />
+            <small class="field-hint">走移动端 Rexxar 接口直连，一次同步豆瓣「看过 / 玩过(含Switch·PS5) / 读过」及短评。</small>
           </label>
           <label class="form-field">
-            <span>Trakt Client ID（在 trakt.tv/oauth/applications 创建获取）</span>
-            <input type="text" id="traktClientIdInput" class="input" placeholder="64位 Trakt Client ID" autocomplete="off" />
+            <span>Bangumi 番组计划用户名 <em class="keyless-pill">免 Key · 书影游三栖</em></span>
+            <input type="text" id="bangumiUsernameInput" class="input" placeholder="bgm.tv/user/【这里的用户名】" autocomplete="off" />
           </label>
-          <div class="input-with-btn" style="align-items:center;">
-            <button type="button" id="traktDeviceAuthBtn" class="btn btn-soft">私密账号设备码授权</button>
-            <span id="traktAuthBadge" class="field-hint">公开主页无需点此授权</span>
-          </div>
-          <div id="traktDeviceBox" class="device-auth-card hidden"></div>
+          <label class="form-field">
+            <span>Letterboxd 用户名 <em class="keyless-pill">免 Key · 影视 RSS</em></span>
+            <input type="text" id="letterboxdUsernameInput" class="input" placeholder="letterboxd.com/【用户名】" autocomplete="off" />
+          </label>
 
-          <label class="form-field">
-            <span>TMDB API Key / Read Token（自动补齐高清简体中文海报与剧照）</span>
-            <input type="password" id="tmdbKeyInput" class="input" placeholder="可选（未填自动走 Apple iTunes / Bangumi 免 Key 中文库）" autocomplete="off" />
-          </label>
-          <label class="form-field">
-            <span>豆瓣个人主页 ID（免 Key！自动同步豆瓣「看过/玩过/读过」与短评）</span>
-            <input type="text" id="doubanIdInput" class="input" placeholder="例如：douban.com/people/【这里的ID】/" autocomplete="off" />
-          </label>
+          <details class="advanced-auth-box">
+            <summary>Trakt / TMDB 高阶授权（需自建 API 应用）</summary>
+            <div class="advanced-auth-inner">
+              <label class="form-field">
+                <span>Trakt 用户名</span>
+                <input type="text" id="traktUsernameInput" class="input" placeholder="例如：ghosty" autocomplete="off" />
+              </label>
+              <label class="form-field">
+                <span>Trakt Client ID（在 <a href="https://trakt.tv/oauth/applications/new" target="_blank" rel="noopener">trakt.tv/oauth/applications/new</a> 创建，Redirect URI 填 <code>urn:ietf:wg:oauth:2.0:oob</code>）</span>
+                <input type="text" id="traktClientIdInput" class="input" placeholder="64位 Trakt Client ID" autocomplete="off" />
+              </label>
+              <label class="form-field">
+                <span>Trakt Client Secret（2025 后新建 PKCE 应用无此项，留空即可；老应用选填）</span>
+                <input type="password" id="traktClientSecretInput" class="input" placeholder="可选（仅旧版应用填写）" autocomplete="off" />
+              </label>
+              <div class="input-with-btn" style="align-items:center;">
+                <button type="button" id="traktDeviceAuthBtn" class="btn btn-soft">设备码授权 (24h自动续期)</button>
+                <span id="traktAuthBadge" class="field-hint">填好 Client ID 后点此授权</span>
+              </div>
+              <div id="traktDeviceBox" class="device-auth-card hidden"></div>
+              <label class="form-field">
+                <span>TMDB API Key / Read Token（可选，未填自动走豆瓣/Bangumi 中文库）</span>
+                <input type="password" id="tmdbKeyInput" class="input" placeholder="可选" autocomplete="off" />
+              </label>
+            </div>
+          </details>
         </div>
 
-        <!-- TAB 2: Games (Steam + PS5 NPSSO + Switch note) -->
+        <!-- TAB 2: Games (Steam Smart ID + Keyless / Web API + PS5 NPSSO 2026 Guide) -->
         <div class="settings-pane hidden" data-settings-pane="game">
           <label class="form-field">
-            <span>Steam 64位 ID（同步近期游玩、精确总时长与成就）</span>
-            <input type="text" id="steamIdInput" class="input" placeholder="76561198xxxxxxxxx" autocomplete="off" />
+            <span>Steam 好友代码 / 17位 SteamID64 / 主页链接 <em class="keyless-pill">自动换算</em></span>
+            <input type="text" id="steamIdInput" class="input" placeholder="支持 9位好友代码、7656119... 或 steamcommunity.com/id/xxx" autocomplete="off" />
+            <small class="field-hint">免 Key 即可拉取近两周游玩；注意 Steam 隐私设置需将【游戏详情】设为公开。</small>
           </label>
           <label class="form-field">
-            <span>Steam Web API Key（steamcommunity.com/dev/apikey 获取）</span>
-            <input type="password" id="steamKeyInput" class="input" placeholder="32位 Steam API Key（搜游戏与拉中文评测免填）" autocomplete="off" />
+            <span>Steam Web API Key（可选，拉取全量历史库与精确总时长 · <a href="https://steamcommunity.com/dev/apikey" target="_blank" rel="noopener">获取地址</a>）</span>
+            <input type="password" id="steamKeyInput" class="input" placeholder="32位 Steam Web API Key（留空走免 Key 模式）" autocomplete="off" />
           </label>
           <label class="form-field">
-            <span>PS5 / PSN 64位 NPSSO 令牌（同步 PS5 游玩时长与白金奖杯）</span>
-            <input type="password" id="psnNpssoInput" class="input" placeholder="登录 PlayStation 官网后打开 ca.account.sony.com/api/v1/ssocookie 复制" autocomplete="off" />
-            <small class="field-hint">Switch 独占游戏：可通过「豆瓣玩过」自动同步，或直接在展柜搜索框免配置输入中文名开聊。</small>
+            <span>PS5 / PSN 64位 <code>npsso</code> 令牌（首次成功即自动存 2 个月长效 Refresh Token）</span>
+            <input type="password" id="psnNpssoInput" class="input" placeholder="直接粘贴 64 位码或整段 {&quot;npsso&quot;:&quot;...&quot;} JSON 均可" autocomplete="off" />
+            <small id="psnAuthHint" class="field-hint">
+              2026 稳定提取法：打开浏览器<strong>无痕窗口</strong>登录 <a href="https://www.playstation.com/" target="_blank" rel="noopener">playstation.com</a> → 再打开 <a href="https://ca.account.sony.com/api/v1/ssocookie" target="_blank" rel="noopener">ssocookie</a>；若遇 403，按 <code>F12 → Application → Cookies → account.sony.com</code> 复制 <code>npsso</code> 值。Switch 游戏可通过豆瓣/Bangumi 免 Key 同步。
+            </small>
           </label>
         </div>
 
@@ -460,8 +481,24 @@
           </label>
         </div>
 
-        <!-- TAB 4: Obsidian & AI Engine -->
+        <!-- TAB 4: Local CSV/JSON Import + Obsidian & AI Engine -->
         <div class="settings-pane hidden" data-settings-pane="general">
+          <div class="import-box">
+            <div class="import-box-head">
+              <strong>本地导出文件一键导入（永不失效保底方案）</strong>
+              <span class="field-hint">支持豆瓣 / 豆伴 CSV、Trakt CSV/JSON、Letterboxd watched.csv</span>
+            </div>
+            <div class="input-with-btn">
+              <select id="importDefaultType" class="input" style="width:110px;flex:none;">
+                <option value="screen">默认影视</option>
+                <option value="game">默认游戏</option>
+                <option value="book">默认书籍</option>
+              </select>
+              <input type="file" id="importFileInput" accept=".csv,.json,.txt" class="input" style="padding:5px 8px;" />
+              <button type="button" id="importRecordsBtn" class="btn btn-soft">导入</button>
+            </div>
+          </div>
+
           <label class="form-field">
             <span>分享海报默认署名</span>
             <input type="text" id="authorSigInput" class="input" placeholder="例如：你的名字" />
@@ -485,9 +522,11 @@
           </div>
         </div>
 
+        <div id="sourceDiagList" class="diag-list hidden"></div>
         <div id="settingsFeedback" class="feedback hidden"></div>
 
         <div class="modal-foot">
+          <button type="button" id="testSourcesBtn" class="btn btn-soft" style="margin-right:auto;">测试各源连接</button>
           <button type="button" id="cancelSettingsBtn" class="btn btn-ghost">取消</button>
           <button type="submit" id="saveSettingsBtn" class="btn btn-primary">保存并同步展柜</button>
         </div>

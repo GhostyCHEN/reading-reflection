@@ -31,14 +31,18 @@ import {
   callWeread,
   fetchWereadFinishedBooks,
   fetchDoubanFinishedItems,
+  fetchBangumiUserCollections,
+  fetchLetterboxdWatchedFilms,
   fetchTraktWatchedItems,
   startTraktDeviceAuth,
   pollTraktDeviceToken,
+  resolveSteamId64,
   fetchSteamPlayedGames,
   fetchPsnPlayedGames,
   searchUnifiedMedia,
   prepScreenWork,
   prepGameWork,
+  parseImportedRecords,
 } from './media-connectors.mjs';
 
 const __filename = fileURLToPath(import.meta.url);
@@ -46,6 +50,7 @@ const __dirname = path.dirname(__filename);
 
 const PORT = Number(process.env.PORT || 3457);
 const CONFIG_PATH = path.join(USER_STATE_ROOT, 'config.json');
+const IMPORTED_ITEMS_PATH = path.join(USER_STATE_ROOT, 'imported-items.json');
 const PUBLIC_DIR = path.join(__dirname, 'public');
 const MODERN_SCREENSHOT_MJS = path.join(
   __dirname,
@@ -109,6 +114,8 @@ async function loadConfig() {
     traktRefreshToken: saved.traktRefreshToken || '',
     tmdbApiKey: saved.tmdbApiKey || process.env.TMDB_API_KEY || '',
     doubanUserId: saved.doubanUserId || '',
+    bangumiUsername: saved.bangumiUsername || '',
+    letterboxdUsername: saved.letterboxdUsername || '',
     steamApiKey: saved.steamApiKey || process.env.STEAM_API_KEY || '',
     steamId: saved.steamId || '',
     psnNpsso: saved.psnNpsso || '',
@@ -128,6 +135,21 @@ async function saveConfig(next) {
   const merged = { ...current, ...next };
   await fsp.writeFile(CONFIG_PATH, JSON.stringify(merged, null, 2), { mode: 0o600 });
   return merged;
+}
+
+async function loadImportedItems() {
+  try {
+    const raw = await fsp.readFile(IMPORTED_ITEMS_PATH, 'utf8');
+    const arr = JSON.parse(raw);
+    return Array.isArray(arr) ? arr : [];
+  } catch {
+    return [];
+  }
+}
+
+async function saveImportedItems(items) {
+  await fsp.mkdir(USER_STATE_ROOT, { recursive: true });
+  await fsp.writeFile(IMPORTED_ITEMS_PATH, JSON.stringify(items || [], null, 2), 'utf8');
 }
 
 // ============================================================================
@@ -732,7 +754,7 @@ const MIME_TYPES = {
 };
 
 const SAFE_IMAGE_HOST_RE =
-  /(weread\.qq\.com|myqcloud\.com|qpic\.cn|gtimg\.cn|tmdb\.org|steamstatic\.com|akamaihd\.net|steampowered\.com|playstation\.com|sonyentertainmentnetwork\.com|doubanio\.com|bgm\.tv|lain\.bgm\.tv|mzstatic\.com)$/i;
+  /(weread\.qq\.com|myqcloud\.com|qpic\.cn|gtimg\.cn|tmdb\.org|steamstatic\.com|akamaihd\.net|steampowered\.com|playstation\.com|sonyentertainmentnetwork\.com|doubanio\.com|bgm\.tv|lain\.bgm\.tv|mzstatic\.com|ltrbxd\.com|neodb\.social)$/i;
 
 function buildClientConfigView(cfg) {
   const obsidianStatus = resolveObsidianVaultStatus(cfg);
@@ -746,10 +768,14 @@ function buildClientConfigView(cfg) {
     traktUsername: cfg.traktUsername,
     tmdbApiKey: cfg.tmdbApiKey,
     doubanUserId: cfg.doubanUserId,
-    hasSteam: Boolean(cfg.steamApiKey && cfg.steamId),
+    bangumiUsername: cfg.bangumiUsername,
+    letterboxdUsername: cfg.letterboxdUsername,
+    hasSteam: Boolean(cfg.steamId),
+    hasSteamKey: Boolean(cfg.steamApiKey),
     steamApiKey: cfg.steamApiKey,
     steamId: cfg.steamId,
     hasPsn: Boolean(cfg.psnNpsso || cfg.psnRefreshToken),
+    hasPsnRefresh: Boolean(cfg.psnRefreshToken),
     psnNpsso: cfg.psnNpsso,
     llmMode: cfg.llmMode,
     llmBaseUrl: cfg.llmBaseUrl,
@@ -838,6 +864,8 @@ const server = http.createServer(async (req, res) => {
         'traktUsername',
         'tmdbApiKey',
         'doubanUserId',
+        'bangumiUsername',
+        'letterboxdUsername',
         'steamApiKey',
         'steamId',
         'psnNpsso',
@@ -892,16 +920,104 @@ const server = http.createServer(async (req, res) => {
       return;
     }
 
+    // 3C. Live Per-Source Connection Diagnostics (`/api/test-sources`)
+    if (pathname === '/api/test-sources' && req.method === 'POST') {
+      const body = await readJsonBody(req);
+      const savedCfg = await loadConfig();
+      const testCfg = { ...savedCfg, ...body };
+      const runCheck = async (key, label, configured, fn) => {
+        if (!configured) return { key, label, status: 'unconfigured', count: 0, message: '未填写' };
+        const t0 = Date.now();
+        try {
+          const out = await fn();
+          const count = Array.isArray(out) ? out.length : Number(out?.count || 0);
+          const note = out?.note || '';
+          return {
+            key,
+            label,
+            status: count > 0 ? 'ok' : 'warn',
+            count,
+            ms: Date.now() - t0,
+            message: count > 0 ? `已同步 ${count} 条${note ? `（${note}）` : ''}` : note || '连接成功但返回 0 条（请检查隐私设置）',
+          };
+        } catch (err) {
+          return {
+            key,
+            label,
+            status: 'error',
+            count: 0,
+            ms: Date.now() - t0,
+            message: err?.message || '连接失败',
+          };
+        }
+      };
+
+      const checks = await Promise.all([
+        runCheck('weread', '微信读书', Boolean(testCfg.wereadApiKey), () =>
+          fetchWereadFinishedBooks(testCfg.wereadApiKey)
+        ),
+        runCheck('douban', '豆瓣（免Key）', Boolean(testCfg.doubanUserId), () =>
+          fetchDoubanFinishedItems(testCfg.doubanUserId, { bypassCache: true })
+        ),
+        runCheck('bangumi', 'Bangumi（免Key）', Boolean(testCfg.bangumiUsername), () =>
+          fetchBangumiUserCollections(testCfg.bangumiUsername, { bypassCache: true })
+        ),
+        runCheck('letterboxd', 'Letterboxd（免Key）', Boolean(testCfg.letterboxdUsername), () =>
+          fetchLetterboxdWatchedFilms(testCfg.letterboxdUsername, { bypassCache: true })
+        ),
+        runCheck(
+          'trakt',
+          'Trakt',
+          Boolean(testCfg.traktClientId || testCfg.traktUsername || testCfg.traktAccessToken),
+          () => fetchTraktWatchedItems(testCfg, (toks) => saveConfig(toks))
+        ),
+        runCheck('steam', 'Steam', Boolean(testCfg.steamId), async () => {
+          const resolved = await resolveSteamId64(testCfg.steamId);
+          const items = await fetchSteamPlayedGames(testCfg);
+          return { count: items.length, note: resolved.note };
+        }),
+        runCheck('psn', 'PS5 / PSN', Boolean(testCfg.psnNpsso || testCfg.psnRefreshToken), () =>
+          fetchPsnPlayedGames(testCfg, (toks) => saveConfig(toks))
+        ),
+      ]);
+
+      sendJson(res, 200, { checks });
+      return;
+    }
+
+    // 3D. Local CSV / JSON Import (`/api/import-records`)
+    if (pathname === '/api/import-records' && req.method === 'POST') {
+      const body = await readJsonBody(req);
+      const parsed = parseImportedRecords(body.rawText || '', body.defaultMediaType || 'screen');
+      if (parsed.length === 0) {
+        sendJson(res, 400, {
+          error: '未能从文件中解析出有效记录，请确认是豆瓣 / Trakt / Letterboxd 导出的 CSV 或 JSON 文件',
+        });
+        return;
+      }
+      const existing = await loadImportedItems();
+      const byId = new Map(existing.map((x) => [x.itemId, x]));
+      for (const it of parsed) byId.set(it.itemId, it);
+      const merged = Array.from(byId.values());
+      await saveImportedItems(merged);
+      sendJson(res, 200, { ok: true, added: parsed.length, totalImported: merged.length });
+      return;
+    }
+
     // 4. Unified Tri-Media Shelf (`/api/shelf` — Books + Screen + Games)
     if (pathname === '/api/shelf' && req.method === 'GET') {
       const cfg = await loadConfig();
-      const [wrRes, traktRes, doubanRes, steamRes, psnRes] = await Promise.allSettled([
-        fetchWereadFinishedBooks(cfg.wereadApiKey),
-        fetchTraktWatchedItems(cfg),
-        fetchDoubanFinishedItems(cfg.doubanUserId),
-        fetchSteamPlayedGames(cfg),
-        fetchPsnPlayedGames(cfg, (tokens) => saveConfig(tokens)),
-      ]);
+      const [wrRes, traktRes, doubanRes, bgmRes, lbRes, steamRes, psnRes, importedItems] =
+        await Promise.allSettled([
+          fetchWereadFinishedBooks(cfg.wereadApiKey),
+          fetchTraktWatchedItems(cfg, (toks) => saveConfig(toks)),
+          fetchDoubanFinishedItems(cfg.doubanUserId),
+          fetchBangumiUserCollections(cfg.bangumiUsername),
+          fetchLetterboxdWatchedFilms(cfg.letterboxdUsername),
+          fetchSteamPlayedGames(cfg),
+          fetchPsnPlayedGames(cfg, (toks) => saveConfig(toks)),
+          loadImportedItems(),
+        ]);
 
       const mergedList = [];
       const seenNormKey = new Set();
@@ -919,12 +1035,15 @@ const server = http.createServer(async (req, res) => {
         }
       };
 
-      // Primary rich-API sources first, then Douban RSS so duplicates prefer high-res covers
+      // Primary rich-API sources first, then zero-key & local imports
       if (wrRes.status === 'fulfilled') pushDedup(wrRes.value);
       if (traktRes.status === 'fulfilled') pushDedup(traktRes.value);
       if (steamRes.status === 'fulfilled') pushDedup(steamRes.value);
       if (psnRes.status === 'fulfilled') pushDedup(psnRes.value);
       if (doubanRes.status === 'fulfilled') pushDedup(doubanRes.value);
+      if (bgmRes.status === 'fulfilled') pushDedup(bgmRes.value);
+      if (lbRes.status === 'fulfilled') pushDedup(lbRes.value);
+      if (importedItems.status === 'fulfilled') pushDedup(importedItems.value);
 
       mergedList.sort((a, b) => Number(b.sortTs || 0) - Number(a.sortTs || 0));
 
@@ -935,15 +1054,33 @@ const server = http.createServer(async (req, res) => {
         game: mergedList.filter((x) => x.mediaType === 'game').length,
       };
 
+      const sourceErrors = {};
+      const errPairs = [
+        ['weread', wrRes],
+        ['trakt', traktRes],
+        ['douban', doubanRes],
+        ['bangumi', bgmRes],
+        ['letterboxd', lbRes],
+        ['steam', steamRes],
+        ['psn', psnRes],
+      ];
+      for (const [k, r] of errPairs) {
+        if (r.status === 'rejected') sourceErrors[k] = r.reason?.message || '同步异常';
+      }
+
       sendJson(res, 200, {
         counts,
         items: mergedList,
+        sourceErrors,
         sources: {
           weread: wrRes.status === 'fulfilled' ? wrRes.value.length : 0,
           trakt: traktRes.status === 'fulfilled' ? traktRes.value.length : 0,
           douban: doubanRes.status === 'fulfilled' ? doubanRes.value.length : 0,
+          bangumi: bgmRes.status === 'fulfilled' ? bgmRes.value.length : 0,
+          letterboxd: lbRes.status === 'fulfilled' ? lbRes.value.length : 0,
           steam: steamRes.status === 'fulfilled' ? steamRes.value.length : 0,
           psn: psnRes.status === 'fulfilled' ? psnRes.value.length : 0,
+          imported: importedItems.status === 'fulfilled' ? importedItems.value.length : 0,
         },
       });
       return;

@@ -6,6 +6,8 @@
 const WEREAD_GATEWAY = 'https://i.weread.qq.com/api/agent/gateway';
 const WEREAD_SKILL_VERSION = '1.0.6';
 const BGM_UA = 'GhostyCHEN/ninth-art-skill (https://github.com/GhostyCHEN)';
+const TRAKT_UA = 'NinthArtStudio/1.2 (+https://github.com/GhostyCHEN/reading-reflection)';
+const STEAM_ID64_BASE = 76561197960265728n;
 
 const metaMemCache = new Map();
 
@@ -185,7 +187,7 @@ export async function fetchWereadFinishedBooks(apiKey) {
 }
 
 // ============================================================================
-// 2. DOUBAN PUBLIC RSS CONNECTOR (Keyless! Covers 看过 / 玩过 / 读过)
+// 2. DOUBAN REXXAR + RSS CONNECTOR (Keyless! Covers 看过 / 玩过 / 读过)
 // ============================================================================
 const DOUBAN_STAR_MAP = {
   力荐: '★★★★★ 10',
@@ -195,13 +197,90 @@ const DOUBAN_STAR_MAP = {
   很差: '★☆☆☆☆ 2',
 };
 
-export async function fetchDoubanFinishedItems(doubanUserId) {
-  const uid = String(doubanUserId || '').trim();
-  if (!uid) return [];
-  const cacheKey = `douban:${uid}`;
-  const cached = cacheGet(cacheKey);
-  if (cached) return cached;
+function extractDoubanUid(rawInput = '') {
+  const s = String(rawInput || '').trim();
+  if (!s) return '';
+  const m = s.match(/douban\.com\/people\/([^/?#\s]+)/i);
+  return m ? m[1] : s.replace(/^@/, '');
+}
 
+async function fetchDoubanRexxarCategory(uid, dbType, mediaType) {
+  const url = `https://m.douban.com/rexxar/api/v2/user/${encodeURIComponent(uid)}/interests?type=${dbType}&status=done&count=20&start=0`;
+  const resp = await fetch(url, {
+    headers: {
+      'User-Agent':
+        'Mozilla/5.0 (iPhone; CPU iPhone OS 17_5 like Mac OS X) AppleWebKit/605.1.15 (KHTML, like Gecko) Version/17.5 Mobile/15E148 Safari/604.1',
+      Referer: `https://m.douban.com/mine/${dbType}`,
+      Accept: 'application/json',
+    },
+    signal: AbortSignal.timeout(8_000),
+  });
+  if (!resp.ok) {
+    throw new Error(`豆瓣 Rexxar 接口返回 ${resp.status}`);
+  }
+  const data = await resp.json();
+  const list = Array.isArray(data.interests) ? data.interests : [];
+  return list
+    .map((it) => {
+      const sub = it.subject || {};
+      const title = String(sub.title || '').trim();
+      if (!title) return null;
+      const subjectId = String(sub.id || it.id || Date.now());
+      const cover = sub.pic?.large || sub.pic?.normal || sub.cover_url || '';
+      const stars = Number(it.rating?.value || it.rating?.star_count || 0);
+      const starStr = stars > 0 ? `${'★'.repeat(Math.min(5, Math.round(stars)))} ${stars * 2}/10` : '';
+      const myComment = String(it.comment || '').trim();
+      const createTime = String(it.create_time || '');
+      const ts = Date.parse(createTime.replace(' ', 'T')) || Date.now();
+      const finishedDate = createTime ? createTime.slice(0, 10) : new Date(ts).toISOString().slice(0, 10);
+      const year = String(sub.year || '');
+      const directors = (sub.directors || []).map((d) => d.name).filter(Boolean).slice(0, 2).join(' / ');
+      const authors = (sub.author || []).slice(0, 2).join(' / ');
+      const platforms = (it.platforms || sub.platforms || [])
+        .map((p) => (typeof p === 'string' ? p : p?.name || ''))
+        .filter(Boolean)
+        .join(' / ');
+      const creator =
+        mediaType === 'screen'
+          ? directors || (year ? `${year} 上映` : '豆瓣看过')
+          : mediaType === 'game'
+            ? platforms || '主机 / 豆瓣玩过'
+            : authors || '豆瓣读过';
+      const genresText = (sub.genres || []).join(' / ');
+      const genre = detectTriMediaCircuit(mediaType, {
+        category: `${genresText} ${sub.card_subtitle || ''}`,
+        title,
+      });
+
+      return {
+        itemId: `${mediaType}-douban-${subjectId}`,
+        rawId: subjectId,
+        mediaType,
+        source: 'douban',
+        sourceLabel: '豆瓣',
+        title,
+        year,
+        creator,
+        platform: mediaType === 'game' ? platforms || '' : '',
+        cover,
+        proxyCover: proxyImg(cover),
+        backdrop: '',
+        proxyBackdrop: '',
+        category: genresText || (mediaType === 'screen' ? '影视' : mediaType === 'game' ? '游戏' : '书籍'),
+        genre,
+        genreLabel: CIRCUIT_LABELS[genre],
+        finishedDate,
+        sortTs: ts,
+        myRating: starStr,
+        myComment,
+        externalLink: sub.url || `https://www.douban.com/subject/${subjectId}/`,
+        badgeMeta: [starStr ? `豆瓣 ${stars}★` : '豆瓣已标', platforms || year].filter(Boolean).join(' · '),
+      };
+    })
+    .filter(Boolean);
+}
+
+async function fetchDoubanRssFallback(uid) {
   const url = `https://www.douban.com/feed/people/${encodeURIComponent(uid)}/interests`;
   const resp = await fetch(url, {
     headers: {
@@ -213,7 +292,6 @@ export async function fetchDoubanFinishedItems(doubanUserId) {
   });
   if (!resp.ok) return [];
   const xml = await resp.text();
-
   const itemBlocks = [...xml.matchAll(/<item>([\s\S]*?)<\/item>/g)].map((m) => m[1]);
   const results = [];
 
@@ -278,6 +356,196 @@ export async function fetchDoubanFinishedItems(doubanUserId) {
       myComment,
       externalLink: link,
       badgeMeta: myRating ? `豆瓣 ${starWord}` : '豆瓣已标',
+    });
+  }
+  return results;
+}
+
+export async function fetchDoubanFinishedItems(doubanUserId, { bypassCache = false } = {}) {
+  const uid = extractDoubanUid(doubanUserId);
+  if (!uid) return [];
+  const cacheKey = `douban:${uid}`;
+  if (!bypassCache) {
+    const cached = cacheGet(cacheKey);
+    if (cached) return cached;
+  }
+
+  // Primary: Douban mobile Rexxar API (fast, keyless, fetches movie + game + book cleanly!)
+  const [movRes, gameRes, bookRes] = await Promise.allSettled([
+    fetchDoubanRexxarCategory(uid, 'movie', 'screen'),
+    fetchDoubanRexxarCategory(uid, 'game', 'game'),
+    fetchDoubanRexxarCategory(uid, 'book', 'book'),
+  ]);
+
+  let results = [
+    ...(movRes.status === 'fulfilled' ? movRes.value : []),
+    ...(gameRes.status === 'fulfilled' ? gameRes.value : []),
+    ...(bookRes.status === 'fulfilled' ? bookRes.value : []),
+  ];
+
+  // Fallback to Douban public RSS if Rexxar returned empty
+  if (results.length === 0) {
+    const rssItems = await fetchDoubanRssFallback(uid).catch(() => []);
+    if (rssItems.length > 0) {
+      results = rssItems;
+    } else if (movRes.status === 'rejected' && gameRes.status === 'rejected' && bookRes.status === 'rejected') {
+      throw new Error(`无法读取豆瓣用户「${uid}」（请确认主页 ID 正确且动态未设为仅自己可见）`);
+    }
+  }
+
+  results.sort((a, b) => Number(b.sortTs || 0) - Number(a.sortTs || 0));
+  return cacheSet(cacheKey, results, 5 * 60_000);
+}
+
+// ============================================================================
+// 2B. BANGUMI OFFICIAL v0 USER COLLECTIONS (Keyless! Covers 书籍 + 影视/番剧 + 游戏)
+// ============================================================================
+export async function fetchBangumiUserCollections(bangumiUsername, { bypassCache = false } = {}) {
+  const raw = String(bangumiUsername || '').trim();
+  if (!raw) return [];
+  const uid = (raw.match(/bgm\.tv\/user\/([^/?#\s]+)/i) || [])[1] || raw.replace(/^@/, '');
+  const cacheKey = `bgm-user:${uid}`;
+  if (!bypassCache) {
+    const cached = cacheGet(cacheKey);
+    if (cached) return cached;
+  }
+
+  // type=2 means "看过/玩过/读过" (completed)
+  const url = `https://api.bgm.tv/v0/users/${encodeURIComponent(uid)}/collections?type=2&limit=40`;
+  const resp = await fetch(url, {
+    headers: { 'User-Agent': BGM_UA, Accept: 'application/json' },
+    signal: AbortSignal.timeout(9_000),
+  });
+  if (resp.status === 404) {
+    throw new Error(`未找到 Bangumi 用户「${uid}」（请填个人主页 URL 中 /user/ 后的用户名）`);
+  }
+  if (!resp.ok) {
+    throw new Error(`Bangumi 接口返回错误 (${resp.status})`);
+  }
+  const data = await resp.json();
+  const rows = Array.isArray(data.data) ? data.data : [];
+  const normalizeHttps = (u) => String(u || '').replace(/^http:\/\/lain\.bgm\.tv/i, 'https://lain.bgm.tv');
+
+  const results = rows
+    .map((row) => {
+      const sub = row.subject || {};
+      const st = Number(row.subject_type || sub.type || 0);
+      // 1=Book, 2=Anime, 4=Game, 6=Real(Movie/TV); skip 3=Music
+      if (![1, 2, 4, 6].includes(st)) return null;
+      const mediaType = st === 1 ? 'book' : st === 4 ? 'game' : 'screen';
+      const title = sub.name_cn || sub.name || '未命名作品';
+      const cover = normalizeHttps(sub.images?.large || sub.images?.common || sub.images?.medium || '');
+      const ts = Date.parse(row.updated_at || '') || Date.now();
+      const finishedDate = row.updated_at ? String(row.updated_at).slice(0, 10) : new Date(ts).toISOString().slice(0, 10);
+      const myRating = Number(row.rate || 0) > 0 ? `${row.rate}/10` : '';
+      const category = st === 1 ? '书籍' : st === 4 ? '电子游戏' : st === 2 ? '动画番剧' : '影视剧集';
+      const genre = detectTriMediaCircuit(mediaType, {
+        category: `${category} ${(row.tags || []).join(' ')}`,
+        title,
+        intro: sub.short_summary || '',
+      });
+      return {
+        itemId: `${mediaType}-bgm-${row.subject_id || sub.id}`,
+        rawId: String(row.subject_id || sub.id),
+        bgmId: String(row.subject_id || sub.id),
+        mediaType,
+        source: 'bangumi',
+        sourceLabel: 'Bangumi',
+        title,
+        originalTitle: sub.name || '',
+        year: String(sub.date || '').slice(0, 4),
+        creator: sub.date ? `${String(sub.date).slice(0, 4)} · Bangumi` : 'Bangumi',
+        cover,
+        proxyCover: proxyImg(cover),
+        backdrop: cover,
+        proxyBackdrop: proxyImg(cover),
+        intro: sub.short_summary || '',
+        category,
+        genre,
+        genreLabel: CIRCUIT_LABELS[genre],
+        finishedDate,
+        sortTs: ts,
+        myRating,
+        myComment: String(row.comment || '').trim(),
+        badgeMeta: [myRating ? `BGM ${myRating}` : 'BGM 完结', String(sub.date || '').slice(0, 4)]
+          .filter(Boolean)
+          .join(' · '),
+      };
+    })
+    .filter(Boolean);
+
+  return cacheSet(cacheKey, results, 5 * 60_000);
+}
+
+// ============================================================================
+// 2C. LETTERBOXD PUBLIC RSS CONNECTOR (Keyless! Covers Movies + Ratings + Reviews)
+// ============================================================================
+export async function fetchLetterboxdWatchedFilms(letterboxdUsername, { bypassCache = false } = {}) {
+  const raw = String(letterboxdUsername || '').trim();
+  if (!raw) return [];
+  const uid = (raw.match(/letterboxd\.com\/([^/?#\s]+)/i) || [])[1] || raw.replace(/^@/, '');
+  const cacheKey = `letterboxd:${uid}`;
+  if (!bypassCache) {
+    const cached = cacheGet(cacheKey);
+    if (cached) return cached;
+  }
+
+  const resp = await fetch(`https://letterboxd.com/${encodeURIComponent(uid)}/rss/`, {
+    headers: { 'User-Agent': TRAKT_UA, Accept: 'application/rss+xml, application/xml, text/xml' },
+    signal: AbortSignal.timeout(9_000),
+  });
+  if (resp.status === 404) {
+    throw new Error(`未找到 Letterboxd 用户「${uid}」`);
+  }
+  if (!resp.ok) {
+    throw new Error(`Letterboxd RSS 返回 ${resp.status}`);
+  }
+  const xml = await resp.text();
+  const blocks = [...xml.matchAll(/<item>([\s\S]*?)<\/item>/g)].map((m) => m[1]);
+  const results = [];
+
+  for (const b of blocks.slice(0, 24)) {
+    const filmTitle = (b.match(/<letterboxd:filmTitle>([^<]+)<\/letterboxd:filmTitle>/) || [])[1]?.trim();
+    if (!filmTitle) continue;
+    const year = (b.match(/<letterboxd:filmYear>([^<]+)<\/letterboxd:filmYear>/) || [])[1]?.trim() || '';
+    const ratingNum = (b.match(/<letterboxd:memberRating>([^<]+)<\/letterboxd:memberRating>/) || [])[1]?.trim() || '';
+    const watchedDate = (b.match(/<letterboxd:watchedDate>([^<]+)<\/letterboxd:watchedDate>/) || [])[1]?.trim() || '';
+    const tmdbId = (b.match(/<tmdb:movieId>([^<]+)<\/tmdb:movieId>/) || [])[1]?.trim() || '';
+    const pubDate = (b.match(/<pubDate>([^<]+)<\/pubDate>/) || [])[1] || '';
+    const desc = (
+      b.match(/<description><!\[CDATA\[([\s\S]*?)\]\]><\/description>/) ||
+      b.match(/<description>([\s\S]*?)<\/description>/) ||
+      []
+    )[1] || '';
+    const cover = (desc.match(/<img[^>]+src=["']([^"']+)["']/i) || [])[1] || '';
+    const reviewTxt = stripHtml(desc.replace(/<p>\s*<img[^>]+>\s*<\/p>/i, '')).replace(/^Watched on .*$/i, '').trim();
+    const ts = Date.parse(watchedDate || pubDate) || Date.now();
+    const myRating = ratingNum ? `${ratingNum}/5★` : '';
+    const genre = detectTriMediaCircuit('screen', { title: filmTitle });
+
+    results.push({
+      itemId: `screen-lb-${tmdbId || `${filmTitle}-${year}`}`,
+      rawId: tmdbId || filmTitle,
+      tmdbId,
+      mediaType: 'screen',
+      source: 'letterboxd',
+      sourceLabel: 'Letterboxd',
+      title: stripHtml(filmTitle),
+      originalTitle: stripHtml(filmTitle),
+      year,
+      creator: year ? `${year} · Letterboxd` : 'Letterboxd',
+      cover,
+      proxyCover: proxyImg(cover),
+      backdrop: '',
+      proxyBackdrop: '',
+      category: '电影',
+      genre,
+      genreLabel: CIRCUIT_LABELS[genre],
+      finishedDate: watchedDate || new Date(ts).toISOString().slice(0, 10),
+      sortTs: ts,
+      myRating,
+      myComment: reviewTxt,
+      badgeMeta: [myRating ? `★ ${myRating}` : 'Letterboxd', year].filter(Boolean).join(' · '),
     });
   }
 
@@ -439,20 +707,37 @@ async function fetchItunesMovieFallback(queryTitle, year = '') {
   }
 }
 
+function extractTraktUsername(raw = '') {
+  const s = String(raw || '').trim();
+  if (!s) return '';
+  const m = s.match(/trakt\.tv\/users\/([^/?#\s]+)/i);
+  return m ? m[1] : s.replace(/^@/, '');
+}
+
+function buildTraktHeaders(clientId, accessToken = '') {
+  const h = {
+    'Content-Type': 'application/json',
+    'User-Agent': TRAKT_UA,
+    'trakt-api-version': '2',
+    'trakt-api-key': clientId,
+  };
+  if (accessToken) h.Authorization = `Bearer ${accessToken}`;
+  return h;
+}
+
 export async function startTraktDeviceAuth(clientId) {
-  if (!clientId) throw new Error('请先填入 Trakt Client ID');
+  if (!clientId) throw new Error('请先填入 Trakt Client ID（在 trakt.tv/oauth/applications 创建）');
   const resp = await fetch('https://api.trakt.tv/oauth/device/code', {
     method: 'POST',
-    headers: {
-      'Content-Type': 'application/json',
-      'trakt-api-key': clientId,
-      'trakt-api-version': '2',
-    },
+    headers: buildTraktHeaders(clientId),
     body: JSON.stringify({ client_id: clientId }),
-    signal: AbortSignal.timeout(8_000),
+    signal: AbortSignal.timeout(9_000),
   });
   const data = await resp.json().catch(() => ({}));
   if (!resp.ok) {
+    if (resp.status === 403) {
+      throw new Error('Trakt 返回 403（请检查 Client ID 是否有效，或当前网络出口被 Trakt Cloudflare 拦截）');
+    }
     throw new Error(data.error_description || `Trakt 设备码获取失败 (${resp.status})`);
   }
   return data;
@@ -467,53 +752,107 @@ export async function pollTraktDeviceToken(clientId, clientSecret, deviceCode) {
 
   const resp = await fetch('https://api.trakt.tv/oauth/device/token', {
     method: 'POST',
-    headers: {
-      'Content-Type': 'application/json',
-      'trakt-api-key': clientId,
-      'trakt-api-version': '2',
-    },
+    headers: buildTraktHeaders(clientId),
     body: JSON.stringify(payload),
-    signal: AbortSignal.timeout(8_000),
+    signal: AbortSignal.timeout(9_000),
   });
   if (resp.status === 400) {
     return { pending: true };
   }
   const data = await resp.json().catch(() => ({}));
   if (!resp.ok) {
+    if (resp.status === 401 && !clientSecret) {
+      throw new Error('旧版 Trakt 应用需同时填入 Client Secret（2025 后新建的 PKCE 应用留空即可）');
+    }
     throw new Error(data.error_description || `授权失败 (${resp.status})`);
   }
   return { pending: false, tokenData: data };
 }
 
-export async function fetchTraktWatchedItems(cfg = {}) {
+async function refreshTraktAccessToken(cfg, onRefreshed = null) {
   const clientId = String(cfg.traktClientId || '').trim();
-  const username = String(cfg.traktUsername || '').trim();
-  const token = String(cfg.traktAccessToken || '').trim();
-  if (!clientId || (!username && !token)) return [];
-
-  const headers = {
-    'Content-Type': 'application/json',
-    'trakt-api-version': '2',
-    'trakt-api-key': clientId,
+  const refreshToken = String(cfg.traktRefreshToken || '').trim();
+  if (!clientId || !refreshToken) return null;
+  const payload = {
+    refresh_token: refreshToken,
+    client_id: clientId,
+    redirect_uri: 'urn:ietf:wg:oauth:2.0:oob',
+    grant_type: 'refresh_token',
   };
-  if (token) headers.Authorization = `Bearer ${token}`;
+  if (cfg.traktClientSecret) payload.client_secret = cfg.traktClientSecret;
+  const resp = await fetch('https://api.trakt.tv/oauth/token', {
+    method: 'POST',
+    headers: buildTraktHeaders(clientId),
+    body: JSON.stringify(payload),
+    signal: AbortSignal.timeout(9_000),
+  });
+  if (!resp.ok) return null;
+  const data = await resp.json().catch(() => null);
+  if (!data?.access_token) return null;
+  if (onRefreshed) {
+    await onRefreshed({
+      traktAccessToken: data.access_token,
+      traktRefreshToken: data.refresh_token || refreshToken,
+    });
+  }
+  return data.access_token;
+}
 
-  const basePrefix = token ? 'https://api.trakt.tv/sync' : `https://api.trakt.tv/users/${encodeURIComponent(username)}`;
-  const moviesUrl = token
-    ? `${basePrefix}/history/movies?limit=18`
-    : `${basePrefix}/history/movies?limit=18`;
-  const showsUrl = `${basePrefix}/watched/shows?extended=noseasons`;
-  const ratingsUrl = `${basePrefix}/ratings`;
+export async function fetchTraktWatchedItems(cfg = {}, onRefreshed = null) {
+  const clientId = String(cfg.traktClientId || '').trim();
+  const username = extractTraktUsername(cfg.traktUsername);
+  let token = String(cfg.traktAccessToken || '').trim();
+  if (!clientId) {
+    if (username) {
+      throw new Error('Trakt 官方 API 需同时填写 Client ID（可改用上方免 Key 的豆瓣 / Bangumi / Letterboxd，或导入 Trakt CSV/JSON）');
+    }
+    return [];
+  }
+  if (!username && !token) return [];
 
-  const [movRes, showRes, ratRes] = await Promise.allSettled([
-    fetch(moviesUrl, { headers, signal: AbortSignal.timeout(8_500) }).then((r) => (r.ok ? r.json() : [])),
-    fetch(showsUrl, { headers, signal: AbortSignal.timeout(8_500) }).then((r) => (r.ok ? r.json() : [])),
-    fetch(ratingsUrl, { headers, signal: AbortSignal.timeout(7_000) }).then((r) => (r.ok ? r.json() : [])),
-  ]);
+  const doFetch = async (activeToken) => {
+    const headers = buildTraktHeaders(clientId, activeToken);
+    const basePrefix = activeToken
+      ? 'https://api.trakt.tv/sync'
+      : `https://api.trakt.tv/users/${encodeURIComponent(username)}`;
+    const moviesUrl = `${basePrefix}/history/movies?limit=18`;
+    const showsUrl = `${basePrefix}/watched/shows?extended=noseasons`;
+    const ratingsUrl = `${basePrefix}/ratings`;
+
+    const [movResp, showResp, ratResp] = await Promise.all([
+      fetch(moviesUrl, { headers, signal: AbortSignal.timeout(8_500) }),
+      fetch(showsUrl, { headers, signal: AbortSignal.timeout(8_500) }),
+      fetch(ratingsUrl, { headers, signal: AbortSignal.timeout(7_000) }).catch(() => null),
+    ]);
+    return { movResp, showResp, ratResp };
+  };
+
+  let { movResp, showResp, ratResp } = await doFetch(token);
+
+  // Auto-refresh 24-hour Trakt access token (March 2025 Trakt OAuth policy!)
+  if (token && movResp.status === 401 && cfg.traktRefreshToken) {
+    const fresh = await refreshTraktAccessToken(cfg, onRefreshed);
+    if (fresh) {
+      token = fresh;
+      ({ movResp, showResp, ratResp } = await doFetch(token));
+    }
+  }
+
+  if (!movResp.ok && !showResp.ok) {
+    const st = movResp.status || showResp.status;
+    if (st === 401) throw new Error('Trakt 授权已过期或账号为私密状态，请重新完成设备码授权');
+    if (st === 403) throw new Error('Trakt 返回 403（请确认 Client ID 正确，或当前网络被 Cloudflare 拦截）');
+    if (st === 404) throw new Error(`未找到 Trakt 公开用户「${username}」`);
+    throw new Error(`Trakt 接口返回 ${st}`);
+  }
+
+  const movData = movResp.ok ? await movResp.json().catch(() => []) : [];
+  const showData = showResp.ok ? await showResp.json().catch(() => []) : [];
+  const ratData = ratResp?.ok ? await ratResp.json().catch(() => []) : [];
 
   const ratingsMap = new Map();
-  if (ratRes.status === 'fulfilled' && Array.isArray(ratRes.value)) {
-    for (const r of ratRes.value) {
+  if (Array.isArray(ratData)) {
+    for (const r of ratData) {
       const mId = r.movie?.ids?.trakt || r.show?.ids?.trakt;
       if (mId && r.rating) ratingsMap.set(`${r.type}:${mId}`, r.rating);
     }
@@ -522,8 +861,8 @@ export async function fetchTraktWatchedItems(cfg = {}) {
   const rawItems = [];
   const seenKeys = new Set();
 
-  if (movRes.status === 'fulfilled' && Array.isArray(movRes.value)) {
-    for (const entry of movRes.value) {
+  if (Array.isArray(movData)) {
+    for (const entry of movData) {
       const mv = entry.movie;
       if (!mv?.ids?.trakt) continue;
       const key = `movie:${mv.ids.trakt}`;
@@ -543,8 +882,8 @@ export async function fetchTraktWatchedItems(cfg = {}) {
     }
   }
 
-  if (showRes.status === 'fulfilled' && Array.isArray(showRes.value)) {
-    const sortedShows = [...showRes.value]
+  if (Array.isArray(showData)) {
+    const sortedShows = [...showData]
       .sort((a, b) => Date.parse(b.last_watched_at || '') - Date.parse(a.last_watched_at || ''))
       .slice(0, 10);
     for (const entry of sortedShows) {
@@ -618,8 +957,76 @@ export async function fetchTraktWatchedItems(cfg = {}) {
 }
 
 // ============================================================================
-// 4. GAMES CONNECTOR — Steam Web API & Store CN + PS5 (psn-api) + Bangumi
+// 4. GAMES CONNECTOR — Steam Smart ID Resolver + Keyless XML + Web API + PS5
 // ============================================================================
+export async function resolveSteamId64(rawInput = '') {
+  const s = String(rawInput || '').trim();
+  if (!s) return { steamId64: '', note: '' };
+
+  // 1) Full profile URL with /profiles/<id64>
+  const profMatch = s.match(/steamcommunity\.com\/profiles\/(\d{17})/i);
+  if (profMatch) return { steamId64: profMatch[1], note: '已从主页链接提取 SteamID64' };
+
+  // 2) Full custom URL with /id/<vanity>
+  const vanityMatch = s.match(/steamcommunity\.com\/id\/([^/?#\s]+)/i);
+  const vanityName = vanityMatch ? vanityMatch[1] : !/^\d+$/.test(s) ? s.replace(/^@/, '') : '';
+
+  // 3) Already 17-digit SteamID64
+  if (/^7656119\d{10}$/.test(s)) {
+    return { steamId64: s, note: '17位 SteamID64' };
+  }
+
+  // 4) 6~11 digit Steam Friend Code (AccountID) -> exact SteamID64 math!
+  if (/^\d{5,11}$/.test(s)) {
+    const id64 = String(STEAM_ID64_BASE + BigInt(s));
+    return { steamId64: id64, note: `已将好友代码 ${s} 自动换算为 ${id64}` };
+  }
+
+  // 5) Custom Vanity ID -> keyless XML lookup!
+  if (vanityName) {
+    const resp = await fetch(
+      `https://steamcommunity.com/id/${encodeURIComponent(vanityName)}/?xml=1`,
+      {
+        headers: { 'User-Agent': 'Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/537.36' },
+        signal: AbortSignal.timeout(7_500),
+      }
+    );
+    if (resp.ok) {
+      const xml = await resp.text();
+      const id64 = (xml.match(/<steamID64>(\d{17})<\/steamID64>/) || [])[1];
+      if (id64) return { steamId64: id64, note: `已从个性名 ${vanityName} 解析为 ${id64}` };
+    }
+    throw new Error(`无法解析 Steam 个性名「${vanityName}」，请填 9 位好友代码或 17 位 SteamID64`);
+  }
+
+  throw new Error(`无法识别 Steam ID「${s}」`);
+}
+
+async function fetchSteamKeylessProfileGames(steamId64) {
+  const resp = await fetch(`https://steamcommunity.com/profiles/${steamId64}/?xml=1`, {
+    headers: { 'User-Agent': 'Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/537.36' },
+    signal: AbortSignal.timeout(8_000),
+  });
+  if (!resp.ok) throw new Error(`Steam 公开主页返回 ${resp.status}`);
+  const xml = await resp.text();
+  if (xml.includes('<error>')) {
+    throw new Error(`未找到 Steam 账号 ${steamId64}`);
+  }
+  const privacy = (xml.match(/<privacyState>([^<]+)<\/privacyState>/) || [])[1] || '';
+  const blocks = [...xml.matchAll(/<mostPlayedGame>([\s\S]*?)<\/mostPlayedGame>/g)].map((m) => m[1]);
+  const games = [];
+  for (const b of blocks) {
+    const name = (b.match(/<gameName><!\[CDATA\[([\s\S]*?)\]\]><\/gameName>/) || b.match(/<gameName>([^<]+)<\/gameName>/) || [])[1]?.trim();
+    const link = (b.match(/<gameLink><!\[CDATA\[([\s\S]*?)\]\]><\/gameLink>/) || b.match(/<gameLink>([^<]+)<\/gameLink>/) || [])[1] || '';
+    const appid = (link.match(/\/app\/(\d+)/) || [])[1] || '';
+    const hrsStr = (b.match(/<hoursOnRecord>([^<]+)<\/hoursOnRecord>/) || b.match(/<hoursPlayed>([^<]+)<\/hoursPlayed>/) || [])[1] || '0';
+    const hrs = Number(String(hrsStr).replace(/,/g, '')) || 0;
+    if (!name) continue;
+    games.push({ appid, name, playtime_forever: Math.round(hrs * 60), rtime_last_played: Math.floor(Date.now() / 1000) });
+  }
+  return { games, privacy };
+}
+
 async function fetchSteamChineseTitleQuick(appid) {
   const cacheKey = `steam-title:${appid}`;
   const cached = cacheGet(cacheKey);
@@ -647,48 +1054,78 @@ async function fetchSteamChineseTitleQuick(appid) {
 
 export async function fetchSteamPlayedGames(cfg = {}) {
   const key = String(cfg.steamApiKey || '').trim();
-  const steamId = String(cfg.steamId || '').trim();
-  if (!key || !steamId) return [];
+  const rawId = String(cfg.steamId || '').trim();
+  if (!rawId) return [];
 
-  const recentUrl = `https://api.steampowered.com/IPlayerService/GetRecentlyPlayedGames/v1/?key=${encodeURIComponent(key)}&steamid=${encodeURIComponent(steamId)}&count=15`;
-  const ownedUrl = `https://api.steampowered.com/IPlayerService/GetOwnedGames/v1/?key=${encodeURIComponent(key)}&steamid=${encodeURIComponent(steamId)}&include_appinfo=1&include_played_free_games=1`;
+  const { steamId64 } = await resolveSteamId64(rawId);
+  if (!steamId64) return [];
 
-  const [recRes, ownRes] = await Promise.allSettled([
-    fetch(recentUrl, { signal: AbortSignal.timeout(8_000) }).then((r) => (r.ok ? r.json() : {})),
-    fetch(ownedUrl, { signal: AbortSignal.timeout(8_000) }).then((r) => (r.ok ? r.json() : {})),
-  ]);
+  let picked = [];
 
-  const byAppId = new Map();
-  const recGames = recRes.status === 'fulfilled' ? recRes.value?.response?.games || [] : [];
-  const ownGames = ownRes.status === 'fulfilled' ? ownRes.value?.response?.games || [] : [];
+  if (key) {
+    const recentUrl = `https://api.steampowered.com/IPlayerService/GetRecentlyPlayedGames/v1/?key=${encodeURIComponent(key)}&steamid=${encodeURIComponent(steamId64)}&count=15`;
+    const ownedUrl = `https://api.steampowered.com/IPlayerService/GetOwnedGames/v1/?key=${encodeURIComponent(key)}&steamid=${encodeURIComponent(steamId64)}&include_appinfo=1&include_played_free_games=1`;
 
-  for (const g of recGames) {
-    byAppId.set(g.appid, { ...g, isRecent: true });
+    const [recResp, ownResp] = await Promise.all([
+      fetch(recentUrl, { signal: AbortSignal.timeout(8_500) }),
+      fetch(ownedUrl, { signal: AbortSignal.timeout(8_500) }),
+    ]);
+
+    if (recResp.status === 403 || ownResp.status === 403) {
+      throw new Error('Steam Web API Key 无效（返回 403），请检查或清空 Key 改用免 Key 模式');
+    }
+
+    const recJson = recResp.ok ? await recResp.json().catch(() => ({})) : {};
+    const ownJson = ownResp.ok ? await ownResp.json().catch(() => ({})) : {};
+
+    const byAppId = new Map();
+    const recGames = recJson?.response?.games || [];
+    const ownGames = ownJson?.response?.games || [];
+
+    for (const g of recGames) byAppId.set(g.appid, { ...g, isRecent: true });
+    const sortedOwned = [...ownGames]
+      .filter((g) => Number(g.playtime_forever || 0) >= 60)
+      .sort(
+        (a, b) =>
+          Number(b.rtime_last_played || 0) - Number(a.rtime_last_played || 0) ||
+          Number(b.playtime_forever || 0) - Number(a.playtime_forever || 0)
+      )
+      .slice(0, 18);
+
+    for (const g of sortedOwned) {
+      if (!byAppId.has(g.appid)) byAppId.set(g.appid, g);
+      else byAppId.set(g.appid, { ...g, ...byAppId.get(g.appid) });
+    }
+
+    picked = Array.from(byAppId.values()).slice(0, 16);
+    if (picked.length === 0) {
+      throw new Error(`Steam 账号 ${steamId64} 返回 0 款游戏：请在 Steam「隐私设置」中将【游戏详情】设为公开`);
+    }
+  } else {
+    // Keyless mode! Fetch recent 2-week games from public profile XML (works with Friend Code / Vanity / ID64!)
+    const { games, privacy } = await fetchSteamKeylessProfileGames(steamId64);
+    picked = games;
+    if (picked.length === 0) {
+      if (privacy && privacy !== 'public') {
+        throw new Error(`Steam 账号 ${steamId64} 隐私状态为「${privacy}」，请先在 Steam 隐私设置中公开【个人资料】和【游戏详情】`);
+      }
+      throw new Error(`已解析 SteamID64=${steamId64}，免 Key 模式仅能读取近两周游玩；如需同步全量历史游戏请填入 Steam Web API Key`);
+    }
   }
-  const sortedOwned = [...ownGames]
-    .filter((g) => Number(g.playtime_forever || 0) >= 60)
-    .sort(
-      (a, b) =>
-        Number(b.rtime_last_played || 0) - Number(a.rtime_last_played || 0) ||
-        Number(b.playtime_forever || 0) - Number(a.playtime_forever || 0)
-    )
-    .slice(0, 18);
 
-  for (const g of sortedOwned) {
-    if (!byAppId.has(g.appid)) byAppId.set(g.appid, g);
-    else byAppId.set(g.appid, { ...g, ...byAppId.get(g.appid) });
-  }
-
-  const picked = Array.from(byAppId.values()).slice(0, 16);
   const enriched = await Promise.all(
     picked.map(async (g) => {
       const appid = g.appid;
-      const cn = await fetchSteamChineseTitleQuick(appid);
+      const cn = appid ? await fetchSteamChineseTitleQuick(appid) : null;
       const hours = Math.round((Number(g.playtime_forever || 0) / 60) * 10) / 10;
-      const cover = `https://shared.cloudflare.steamstatic.com/store_item_assets/steam/apps/${appid}/library_600x900_2x.jpg`;
+      const cover = appid
+        ? `https://shared.cloudflare.steamstatic.com/store_item_assets/steam/apps/${appid}/library_600x900_2x.jpg`
+        : '';
       const backdrop =
         cn?.headerImg ||
-        `https://shared.cloudflare.steamstatic.com/store_item_assets/steam/apps/${appid}/library_hero.jpg`;
+        (appid
+          ? `https://shared.cloudflare.steamstatic.com/store_item_assets/steam/apps/${appid}/library_hero.jpg`
+          : '');
       const title = cn?.name || g.name || `Steam #${appid}`;
       const category = cn?.genres || 'PC 游戏';
       const genre = detectTriMediaCircuit('game', {
@@ -698,9 +1135,9 @@ export async function fetchSteamPlayedGames(cfg = {}) {
       });
       const lastTs = Number(g.rtime_last_played || 0) * 1000 || Date.now();
       return {
-        itemId: `game-steam-${appid}`,
-        rawId: String(appid),
-        steamAppId: String(appid),
+        itemId: `game-steam-${appid || title}`,
+        rawId: String(appid || title),
+        steamAppId: String(appid || ''),
         mediaType: 'game',
         platform: 'Steam',
         source: 'steam',
@@ -725,8 +1162,23 @@ export async function fetchSteamPlayedGames(cfg = {}) {
   return enriched;
 }
 
+function cleanNpssoToken(raw = '') {
+  const s = String(raw || '').trim();
+  if (!s) return '';
+  // Auto-unwrap if user pasted full JSON {"npsso":"xxxx"} or Cookie header "npsso=xxxx;"
+  try {
+    const j = JSON.parse(s);
+    if (j?.npsso) return String(j.npsso).trim();
+  } catch {
+    // not JSON
+  }
+  const m = s.match(/["']?npsso["']?\s*[:=]\s*["']?([A-Za-z0-9_-]{40,80})["']?/i);
+  if (m) return m[1];
+  return s.replace(/^["']|["']$/g, '');
+}
+
 export async function fetchPsnPlayedGames(cfg = {}, onRefreshedTokens = null) {
-  const npsso = String(cfg.psnNpsso || '').trim();
+  const npsso = cleanNpssoToken(cfg.psnNpsso);
   const savedRefresh = String(cfg.psnRefreshToken || '').trim();
   if (!npsso && !savedRefresh) return [];
 
@@ -734,7 +1186,7 @@ export async function fetchPsnPlayedGames(cfg = {}, onRefreshedTokens = null) {
   try {
     psn = await import('psn-api');
   } catch {
-    return [];
+    throw new Error('缺少 psn-api 依赖，请在 web 目录执行 npm install');
   }
 
   let auth = null;
@@ -746,13 +1198,19 @@ export async function fetchPsnPlayedGames(cfg = {}, onRefreshedTokens = null) {
     }
   }
   if (!auth && npsso) {
-    const code = await psn.exchangeNpssoForAccessCode(npsso);
-    auth = await psn.exchangeAccessCodeForAuthTokens(code);
-    if (auth?.refreshToken && onRefreshedTokens) {
-      await onRefreshedTokens({ psnRefreshToken: auth.refreshToken });
+    try {
+      const code = await psn.exchangeNpssoForAccessCode(npsso);
+      auth = await psn.exchangeAccessCodeForAuthTokens(code);
+      if (auth?.refreshToken && onRefreshedTokens) {
+        await onRefreshedTokens({ psnRefreshToken: auth.refreshToken });
+      }
+    } catch (err) {
+      throw new Error(
+        `PSN NPSSO 令牌无效或已过期（${err?.message || 'auth failed'}）。请用无痕窗口登录 playstation.com 后从 F12 → Application → Cookies 复制最新 64 位 npsso`
+      );
     }
   }
-  if (!auth?.accessToken) return [];
+  if (!auth?.accessToken) throw new Error('PSN 授权失败，请重新获取 64 位 npsso');
 
   const [playedRes, trophyRes] = await Promise.allSettled([
     psn.getUserPlayedGames(auth, 'me', { limit: 20 }),
@@ -1301,11 +1759,7 @@ export async function prepScreenWork(body = {}, cfg = {}) {
       const r = await fetch(
         `https://api.trakt.tv/${ep}/${encodeURIComponent(body.traktSlug)}/comments/likes?limit=6`,
         {
-          headers: {
-            'Content-Type': 'application/json',
-            'trakt-api-version': '2',
-            'trakt-api-key': cfg.traktClientId,
-          },
+          headers: buildTraktHeaders(cfg.traktClientId),
           signal: AbortSignal.timeout(6_000),
         }
       );
@@ -1566,4 +2020,144 @@ export async function prepGameWork(body = {}, cfg = {}) {
     publicGoodReviews,
     publicCriticalReviews,
   };
+}
+
+// ============================================================================
+// 7. LOCAL CSV / JSON RECORD IMPORTER (Trakt / Douban / Letterboxd / Custom)
+// ============================================================================
+function splitCsvLine(line = '') {
+  const cols = [];
+  let cur = '';
+  let inQuotes = false;
+  for (let i = 0; i < line.length; i++) {
+    const ch = line[i];
+    if (ch === '"') {
+      if (inQuotes && line[i + 1] === '"') {
+        cur += '"';
+        i++;
+      } else {
+        inQuotes = !inQuotes;
+      }
+    } else if (ch === ',' && !inQuotes) {
+      cols.push(cur.trim());
+      cur = '';
+    } else {
+      cur += ch;
+    }
+  }
+  cols.push(cur.trim());
+  return cols;
+}
+
+export function parseImportedRecords(rawText = '', defaultMediaType = 'screen') {
+  const text = String(rawText || '').replace(/^\uFEFF/, '').trim();
+  if (!text) return [];
+  const rawRows = [];
+
+  if (text.startsWith('[') || text.startsWith('{')) {
+    const parsed = JSON.parse(text);
+    const arr = Array.isArray(parsed)
+      ? parsed
+      : Array.isArray(parsed.items)
+        ? parsed.items
+        : Array.isArray(parsed.movies)
+          ? parsed.movies
+          : Array.isArray(parsed.games)
+            ? parsed.games
+            : [];
+    for (const row of arr) {
+      if (!row || typeof row !== 'object') continue;
+      // Support Trakt JSON export shape ({ movie: { title, year }, watched_at }) or flat objects
+      const inner = row.movie || row.show || row.game || row.book || row;
+      const title = String(inner.title || inner.name || row.title || row.标题 || '').trim();
+      if (!title) continue;
+      const inferredType = row.game || row.platform || row.playtimeHours
+        ? 'game'
+        : row.book || row.author
+          ? 'book'
+          : row.movie || row.show
+            ? 'screen'
+            : row.mediaType || defaultMediaType;
+      rawRows.push({
+        mediaType: ['book', 'screen', 'game'].includes(inferredType) ? inferredType : defaultMediaType,
+        title,
+        year: String(inner.year || row.year || ''),
+        creator: String(inner.creator || inner.director || inner.author || row.creator || ''),
+        platform: String(row.platform || ''),
+        playtimeHours: Number(row.playtimeHours || row.hours || 0) || 0,
+        myRating: String(row.rating || row.myRating || row.评分 || ''),
+        myComment: String(row.comment || row.myComment || row.review || row.短评 || ''),
+        finishedDate: String(row.watched_at || row.finishedDate || row.date || row.标记时间 || '').slice(0, 10),
+      });
+    }
+  } else {
+    const lines = text.split(/\r?\n/).filter((l) => l.trim());
+    if (lines.length < 2) return [];
+    const headers = splitCsvLine(lines[0]).map((h) => h.toLowerCase().replace(/\s+/g, ''));
+    const idxOf = (cands) => headers.findIndex((h) => cands.some((c) => h.includes(c)));
+    const iTitle = idxOf(['title', 'name', '标题', '片名', '书名', '游戏名']);
+    if (iTitle === -1) return [];
+    const iYear = idxOf(['year', '年份']);
+    const iDate = idxOf(['watcheddate', 'date', '时间', '日期', 'watched_at']);
+    const iRating = idxOf(['rating', '评分', '星级']);
+    const iComment = idxOf(['comment', 'review', '短评', '备注', '评价']);
+    const iType = idxOf(['type', 'media', '分类', '类型']);
+    const iPlatform = idxOf(['platform', '平台']);
+    const iHours = idxOf(['hours', 'playtime', '时长']);
+
+    for (const line of lines.slice(1)) {
+      const cols = splitCsvLine(line);
+      const title = (cols[iTitle] || '').trim();
+      if (!title) continue;
+      const typeVal = (iType !== -1 ? cols[iType] || '' : '').toLowerCase();
+      let mType = defaultMediaType;
+      if (/(game|游戏|ps5|switch|steam)/i.test(typeVal)) mType = 'game';
+      else if (/(book|书|读)/i.test(typeVal)) mType = 'book';
+      else if (/(movie|show|tv|影|剧|番)/i.test(typeVal)) mType = 'screen';
+
+      rawRows.push({
+        mediaType: mType,
+        title,
+        year: iYear !== -1 ? cols[iYear] || '' : '',
+        creator: '',
+        platform: iPlatform !== -1 ? cols[iPlatform] || '' : '',
+        playtimeHours: iHours !== -1 ? Number(cols[iHours]) || 0 : 0,
+        myRating: iRating !== -1 ? cols[iRating] || '' : '',
+        myComment: iComment !== -1 ? cols[iComment] || '' : '',
+        finishedDate: (iDate !== -1 ? cols[iDate] || '' : '').slice(0, 10),
+      });
+    }
+  }
+
+  return rawRows.slice(0, 120).map((r, idx) => {
+    const genre = detectTriMediaCircuit(r.mediaType, { title: r.title });
+    const ts = Date.parse(r.finishedDate || '') || Date.now() - idx * 1000;
+    const slug = r.title.replace(/[^\p{L}\p{N}]+/gu, '-').slice(0, 32) || String(idx);
+    return {
+      itemId: `${r.mediaType}-import-${slug}-${r.year || idx}`,
+      rawId: `${slug}-${idx}`,
+      mediaType: r.mediaType,
+      source: 'import',
+      sourceLabel: '本地导入',
+      title: r.title,
+      year: r.year,
+      creator: r.creator || (r.year ? `${r.year} · 本地导入` : '本地导入'),
+      platform: r.platform || '',
+      playtimeHours: r.playtimeHours || 0,
+      cover: '',
+      proxyCover: '',
+      backdrop: '',
+      proxyBackdrop: '',
+      category: r.mediaType === 'game' ? '电子游戏' : r.mediaType === 'book' ? '书籍' : '影视',
+      genre,
+      genreLabel: CIRCUIT_LABELS[genre],
+      finishedDate: r.finishedDate || new Date(ts).toISOString().slice(0, 10),
+      sortTs: ts,
+      myRating: r.myRating,
+      myComment: r.myComment,
+      badgeMeta: [r.myRating ? `★ ${r.myRating}` : '', r.platform || '', r.playtimeHours ? `${r.playtimeHours}h` : '']
+        .filter(Boolean)
+        .join(' · ') || '本地导入',
+    };
+  });
 }
