@@ -1,0 +1,538 @@
+<!DOCTYPE html>
+<html lang="zh-CN" data-theme="light">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>第九艺术 · 书影游深读工坊</title>
+  <link rel="stylesheet" href="/styles.css" />
+</head>
+<body>
+  <div class="page-wrap">
+    <!-- Minimal Top Header (Strict 100dvh Single-Screen Hierarchy) -->
+    <header class="topbar">
+      <div class="topbar-left">
+        <div class="weread-logo" aria-hidden="true">
+          <svg viewBox="0 0 32 32" fill="none">
+            <rect width="32" height="32" rx="8" fill="#1B88EE" />
+            <path d="M7.5 10.5C10.2 9.7 12.6 10.1 14.8 11.4V21.8C12.6 20.6 10.2 20.2 7.5 20.9V10.5Z" fill="#FFFFFF" />
+            <rect x="16.4" y="10.2" width="8.2" height="11.4" rx="2" stroke="#FFFFFF" stroke-width="1.6" />
+            <circle cx="20.5" cy="14.2" r="1.3" fill="#DCEEFF" />
+            <path d="M18.8 18.2H22.2" stroke="#DCEEFF" stroke-width="1.5" stroke-linecap="round" />
+          </svg>
+        </div>
+        <span class="brand-name">第九艺术 · 书影游</span>
+      </div>
+
+      <div class="topbar-right">
+        <div class="theme-dots" role="group" aria-label="界面主题">
+          <button type="button" class="dot-btn active" data-set-theme="light" title="纯白" aria-label="纯白主题">
+            <span class="swatch swatch-light"></span>
+          </button>
+          <button type="button" class="dot-btn" data-set-theme="sepia" title="暖纸" aria-label="暖纸主题">
+            <span class="swatch swatch-sepia"></span>
+          </button>
+          <button type="button" class="dot-btn" data-set-theme="dark" title="暗房" aria-label="暗房主题">
+            <span class="swatch swatch-dark"></span>
+          </button>
+        </div>
+
+        <button
+          type="button"
+          id="globalArchiveObsidianBtn"
+          class="btn btn-soft"
+          title="按媒介自动归档至 Obsidian 读书笔记/、观影笔记/ 或 游戏笔记/ 并跨目录自动双链"
+        >
+          <svg class="icon" viewBox="0 0 20 20" fill="none" aria-hidden="true">
+            <path
+              d="M10.6 2.6L15.7 6.2C16.1 6.5 16.4 7 16.3 7.5L15.1 15.1C15 15.6 14.6 16 14.1 16.2L9.8 17.5C9.4 17.6 8.9 17.5 8.5 17.2L4.3 13.7C3.9 13.4 3.7 12.9 3.8 12.4L5.1 5.4C5.2 4.9 5.5 4.5 6 4.3L9.3 2.5C9.7 2.3 10.2 2.3 10.6 2.6Z"
+              stroke="currentColor"
+              stroke-width="1.55"
+              stroke-linejoin="round"
+            />
+            <path
+              d="M9.6 2.5L7.9 8.8L14.5 15.9M7.9 8.8L3.9 12.8"
+              stroke="currentColor"
+              stroke-width="1.35"
+              stroke-linecap="round"
+              stroke-linejoin="round"
+            />
+          </svg>
+          <span id="globalArchiveBtnText">归档 Obsidian</span>
+        </button>
+
+        <button type="button" id="openShelfBtn" class="btn btn-ghost">
+          <svg class="icon" viewBox="0 0 20 20" fill="none" aria-hidden="true">
+            <path d="M4 5.5H16M4 10H16M4 14.5H11" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" />
+          </svg>
+          <span>展柜</span>
+        </button>
+
+        <button type="button" id="openSettingsBtn" class="btn btn-ghost">
+          <span id="apiStatusDot" class="status-dot online"></span>
+          <span id="apiStatusText">数据源</span>
+        </button>
+      </div>
+    </header>
+
+    <!-- Single Centered Adaptive Studio Sheet -->
+    <main class="reader-container">
+      <div class="reader-sheet">
+        <!-- Current Work Bar + Media-Morphing 4-Mode Tabs -->
+        <div class="book-bar">
+          <button type="button" id="bookBarPickerBtn" class="current-book-trigger" title="点击切换最近读完的书、看完的片或通关的游戏">
+            <div class="mini-cover-wrap">
+              <img id="stageBookCover" class="mini-cover hidden" alt="" />
+              <div id="stageCoverFallback" class="mini-cover-fallback">艺</div>
+            </div>
+            <div class="current-book-text">
+              <div class="current-book-title-row">
+                <span id="stageMediaBadge" class="media-pill-badge m-book">书籍</span>
+                <h1 id="stageBookTitle" class="current-book-title">正在同步书影游展柜…</h1>
+                <svg class="chevron-icon" viewBox="0 0 16 16" fill="none" aria-hidden="true">
+                  <path d="M4.5 6.5L8 10L11.5 6.5" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round" />
+                </svg>
+              </div>
+              <p id="stageBookSub" class="current-book-sub">点击可切换或搜索书籍 · 电影剧集 · Steam/PS5/Switch 游戏</p>
+            </div>
+          </button>
+
+          <nav class="mode-nav" role="tablist" aria-label="功能视图">
+            <button type="button" id="tabBtnChat" class="mode-tab active" data-view="chat" role="tab" aria-selected="true">
+              掩卷漫谈
+            </button>
+            <button type="button" id="tabBtnNotes" class="mode-tab" data-view="notes" role="tab" aria-selected="false">
+              读书笔记
+            </button>
+            <button type="button" id="tabBtnMoments" class="mode-tab" data-view="moments" role="tab" aria-selected="false">
+              分享海报
+            </button>
+            <button type="button" id="tabBtnEssay" class="mode-tab" data-view="essay" role="tab" aria-selected="false">
+              深度长评
+            </button>
+          </nav>
+        </div>
+
+        <!-- VIEW 1: Interactive Co-Companion Dialogue -->
+        <section id="viewChat" class="view-pane">
+          <div class="chat-subbar">
+            <div class="chat-subbar-left">
+              <div class="focus-switch" role="group" aria-label="漫谈重心">
+                <button type="button" id="focusReflectionPill" class="focus-pill active" data-chat-focus="reflection">
+                  聊个人评论
+                </button>
+                <button type="button" id="focusNotesPill" class="focus-pill" data-chat-focus="notes">
+                  盘全貌脉络
+                </button>
+              </div>
+              <select
+                id="genreSelect"
+                class="genre-select"
+                aria-label="作品体裁回路"
+                title="自动匹配媒介与体裁回路（可手动切换）"
+              ></select>
+              <button type="button" id="toggleHighlightsBtn" class="link-btn hidden">
+                <span id="highlightsChipLabel">查看高共鸣切片</span>
+              </button>
+            </div>
+            <button type="button" id="restartChatBtn" class="link-btn muted hidden">重新开聊</button>
+          </div>
+
+          <div id="highlightsDrawer" class="highlights-drawer hidden">
+            <div id="popularHighlightsList" class="highlights-list"></div>
+          </div>
+
+          <div id="chatStream" class="chat-stream">
+            <div class="empty-hint">从「展柜」挑选一部刚读完的书、刚看完的影视或刚通关的游戏，把堵在嘴边的余震聊出来。</div>
+          </div>
+
+          <div id="quickAnchorsBar" class="anchors-wrap hidden">
+            <div id="quickAnchorsList" class="anchors-row"></div>
+          </div>
+
+          <div class="composer">
+            <textarea
+              id="chatInput"
+              rows="2"
+              placeholder="随便聊聊合上书、黑屏出字幕或放下手柄那一刻的感受（Enter 发送）…"
+            ></textarea>
+            <div class="composer-bar">
+              <button type="button" id="generateNotesBtn" class="btn btn-ghost" disabled>
+                <span id="generateNotesBtnText">生成记忆档案</span>
+              </button>
+              <button type="button" id="synthesizeBtn" class="btn btn-soft" disabled>
+                <span id="synthesizeBtnText">生成深度长评</span>
+              </button>
+              <button type="button" id="sendChatBtn" class="btn btn-primary" disabled>
+                <span>发送</span>
+              </button>
+            </div>
+          </div>
+        </section>
+
+        <!-- VIEW 2: Recall Archive + SVG Mind Map + Recall Flashcards -->
+        <section id="viewNotes" class="view-pane hidden">
+          <div class="studio-toolbar">
+            <div class="toolbar-left">
+              <div class="focus-switch" role="group" aria-label="档案视图模式">
+                <button type="button" class="focus-pill active" data-notes-mode="text">
+                  文字档案
+                </button>
+                <button type="button" class="focus-pill" data-notes-mode="mindmap">
+                  思维导图
+                </button>
+                <button type="button" class="focus-pill" data-notes-mode="flashcards">
+                  记忆闪卡
+                </button>
+              </div>
+              <button type="button" id="toggleNotesEditBtn" class="btn btn-ghost">编辑档案</button>
+              <button type="button" id="expandMindmapBtn" class="btn btn-ghost hidden">展开全部</button>
+              <button type="button" id="exportMindmapPngBtn" class="btn btn-ghost hidden">导图长图</button>
+              <button type="button" id="regenerateNotesBtn" class="btn btn-ghost">重新梳理</button>
+            </div>
+            <div class="toolbar-right">
+              <button type="button" id="copyNotesBtn" class="btn btn-ghost">复制</button>
+              <button type="button" id="exportCanvasBtn" class="btn btn-ghost">.canvas</button>
+              <button type="button" id="exportObsidianMdBtn" class="btn btn-ghost">导出 .md</button>
+              <button type="button" id="saveToVaultBtn" class="btn btn-primary">归档 Obsidian</button>
+            </div>
+          </div>
+
+          <article id="notesArticleWrap" class="essay-article notes-sheet">
+            <h2 id="notesTitleView" class="essay-title">尚未生成记忆唤醒档案</h2>
+            <div id="notesQuickRecallBox" class="recall-summary-box hidden">
+              <div class="recall-row">
+                <span class="recall-tag">核心母题</span>
+                <p id="notesCoreQuestion"></p>
+              </div>
+              <div class="recall-row">
+                <span class="recall-tag">三十秒底牌</span>
+                <p id="notesOneLiner"></p>
+              </div>
+            </div>
+            <div id="notesRenderedView" class="essay-prose notes-prose">
+              <p class="muted">点击「生成记忆档案」，将同源产出两分钟重放全貌的脉络档案、短词思维导图与 3 张防遗忘自测闪卡。</p>
+            </div>
+            <div id="notesRawEditorWrap" class="essay-editor hidden">
+              <input type="text" id="notesTitleInput" class="input" placeholder="档案标题" />
+              <input type="text" id="notesQuestionInput" class="input" placeholder="核心追问 / 母题" />
+              <textarea id="notesOneLinerInput" class="textarea" rows="2" placeholder="三十秒速览底牌"></textarea>
+              <textarea id="notesMarkdownInput" class="textarea" rows="11" placeholder="档案正文（Markdown）"></textarea>
+              <textarea id="notesMindmapInput" class="textarea" rows="8" placeholder="思维导图节点树"></textarea>
+            </div>
+          </article>
+
+          <div id="mindmapStageWrap" class="mindmap-stage-wrap hidden">
+            <div id="mindmapCanvas" class="mindmap-canvas"></div>
+            <div class="mindmap-hint">滚轮缩放 · 拖拽漫游 · 点击圆点折叠分支</div>
+            <div class="mindmap-zoom-bar" role="group" aria-label="导图缩放控制">
+              <button type="button" id="mindmapZoomOutBtn" class="zoom-pill-btn" aria-label="缩小">−</button>
+              <button type="button" id="mindmapFitBtn" class="zoom-pill-btn zoom-fit-label">适应</button>
+              <button type="button" id="mindmapZoomInBtn" class="zoom-pill-btn" aria-label="放大">+</button>
+            </div>
+          </div>
+
+          <div id="flashcardsStageWrap" class="flashcards-stage-wrap hidden"></div>
+        </section>
+
+        <!-- VIEW 3: Media-Adaptive Posters (Ticket Stub / Game Plaque / Book Card + 3:4 Set) -->
+        <section id="viewMoments" class="view-pane hidden">
+          <div class="studio-toolbar">
+            <div class="toolbar-left">
+              <div class="focus-switch" role="group" aria-label="海报形态">
+                <button type="button" class="focus-pill active" data-moments-layout="single">长图</button>
+                <button type="button" class="focus-pill" data-moments-layout="carousel">3:4 套图</button>
+              </div>
+              <div class="skin-group" role="group" aria-label="版式切换">
+                <button type="button" class="chip active" data-card-skin="weread">经典票笺</button>
+                <button type="button" class="chip" data-card-skin="spread">场刊对开</button>
+                <button type="button" class="chip" data-card-skin="guji">古籍藏本</button>
+                <button type="button" class="chip" data-card-skin="poster">宽幅画报</button>
+                <button type="button" class="chip" data-card-skin="library">典藏档案</button>
+                <button type="button" class="chip" data-card-skin="cinema">暗房流光</button>
+              </div>
+              <label class="check-label">
+                <input type="checkbox" id="toggleQuoteCheck" checked />
+                <span>金句</span>
+              </label>
+              <select id="editCardBadge" class="badge-select" aria-label="推荐印章">
+                <option value="强烈推荐">强烈推荐</option>
+                <option value="必玩神作">必玩神作</option>
+                <option value="年度十佳">年度十佳</option>
+                <option value="值得一读">值得一读</option>
+                <option value="值得体验">值得体验</option>
+                <option value="推荐">推荐</option>
+              </select>
+            </div>
+
+            <div class="toolbar-right">
+              <button type="button" id="copyMomentsTextBtn" class="btn btn-ghost">复制短评</button>
+              <button type="button" id="downloadCardBtn" class="btn btn-primary">
+                <svg class="icon" viewBox="0 0 20 20" fill="none" aria-hidden="true">
+                  <path d="M10 3.5V12.5M6.5 9.2L10 12.8L13.5 9.2M4 15.8H16" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round" />
+                </svg>
+                <span id="downloadCardBtnText">下载长图</span>
+              </button>
+            </div>
+          </div>
+
+          <div id="cardStage" class="card-stage">
+            <article id="momentsShareCard" class="share-card-root"></article>
+            <div id="momentsCarouselWrap" class="carousel-stage-wrap hidden"></div>
+          </div>
+        </section>
+
+        <!-- VIEW 4: First-Person Full Review / Essay -->
+        <section id="viewEssay" class="view-pane hidden">
+          <div class="studio-toolbar">
+            <div class="toolbar-left">
+              <button type="button" id="toggleEssayEditBtn" class="btn btn-ghost">编辑正文</button>
+              <button type="button" id="repolishBtn" class="btn btn-ghost">重新提炼</button>
+            </div>
+            <div class="toolbar-right">
+              <button
+                type="button"
+                id="copyCleanReviewBtn"
+                class="btn btn-soft"
+                title="剥离 Markdown 符号，直接粘贴至豆瓣、微信读书、Letterboxd 或 Steam 评测框"
+              >
+                复制纯享版
+              </button>
+              <button type="button" id="copyEssayBtn" class="btn btn-ghost">复制 MD</button>
+              <button type="button" id="exportMdBtn" class="btn btn-ghost">导出 .md</button>
+              <button type="button" id="archiveFromEssayBtn" class="btn btn-primary">归档 Obsidian</button>
+            </div>
+          </div>
+
+          <article class="essay-article">
+            <h2 id="essayTitleView" class="essay-title">尚未生成深度评论</h2>
+            <div id="essayRenderedView" class="essay-prose">
+              <p class="muted">在漫谈后点击「生成深度长评」，这里将呈现站在你第一人称视角的完整书评 / 影评 / 游评。</p>
+            </div>
+            <div id="essayRawEditorWrap" class="essay-editor hidden">
+              <input type="text" id="essayTitleInput" class="input" placeholder="评论标题" />
+              <textarea id="essayMarkdownInput" class="textarea" rows="16"></textarea>
+            </div>
+          </article>
+        </section>
+      </div>
+    </main>
+  </div>
+
+  <!-- Unified Tri-Media Showcase Modal (Books + Movies/Shows + Games) -->
+  <div id="shelfModal" class="modal-backdrop hidden">
+    <div class="modal-panel" role="dialog" aria-modal="true" aria-labelledby="shelfModalTitle">
+      <div class="modal-head">
+        <div class="modal-head-title">
+          <h2 id="shelfModalTitle">书 · 影 · 游 完结展柜</h2>
+          <span id="shelfCountBadge" class="badge-muted">加载中</span>
+        </div>
+        <div class="modal-head-actions">
+          <button type="button" id="openFlashbackBtn" class="btn btn-ghost">30秒闪回</button>
+          <button type="button" id="toggleThemeModeBtn" class="btn btn-soft">跨界串讲</button>
+          <button type="button" id="refreshShelfBtn" class="btn btn-ghost">同步</button>
+          <button type="button" id="closeShelfBtn" class="icon-close" aria-label="关闭">
+            <svg class="icon" viewBox="0 0 20 20" fill="none">
+              <path d="M5 5L15 15M15 5L5 15" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" />
+            </svg>
+          </button>
+        </div>
+      </div>
+
+      <div class="shelf-filter-bar">
+        <div class="focus-switch" role="group" aria-label="媒介筛选">
+          <button type="button" class="focus-pill active" data-media-filter="all" id="filterPillAll">全部</button>
+          <button type="button" class="focus-pill" data-media-filter="book" id="filterPillBook">书籍</button>
+          <button type="button" class="focus-pill" data-media-filter="screen" id="filterPillScreen">影视</button>
+          <button type="button" class="focus-pill" data-media-filter="game" id="filterPillGame">游戏</button>
+        </div>
+        <span class="badge-muted">支持免配置直接搜电影 / Switch / PS5 / Steam 游戏</span>
+      </div>
+
+      <div id="shelfFlashbackBox" class="shelf-flashback-box hidden"></div>
+
+      <div id="themePickerBar" class="theme-picker-bar hidden">
+        <span id="themePickedCount" class="theme-picked-count">请勾选 2~5 部作品（支持书+影+游混选）</span>
+        <input
+          id="themeAngleInput"
+          type="text"
+          class="input theme-angle-input"
+          placeholder="可选：指定跨媒介母题（如“赛博格的灵魂边界”，留空自动捕捉）"
+        />
+        <button type="button" id="openHistoryThemeBtn" class="btn btn-ghost hidden">历史策展</button>
+        <button type="button" id="startThemeCurationBtn" class="btn btn-primary" disabled>
+          生成跨界串讲
+        </button>
+      </div>
+
+      <div class="shelf-search-row">
+        <form id="customBookForm" class="shelf-search-form">
+          <input
+            id="shelfFilterInput"
+            type="search"
+            class="input"
+            placeholder="筛选已同步作品，或输入书名 / 电影剧集 / Switch·PS5·Steam 游戏名回车搜全网…"
+            autocomplete="off"
+          />
+          <button type="submit" class="btn btn-soft">全网检索</button>
+        </form>
+      </div>
+
+      <div id="searchResultsBar" class="search-results-box hidden"></div>
+      <div id="shelfList" class="shelf-grid" role="list"></div>
+    </div>
+  </div>
+
+  <!-- Tabbed Multi-Platform Data Sources & Settings Modal -->
+  <div id="settingsBackdrop" class="modal-backdrop hidden">
+    <div class="modal-panel narrow" role="dialog" aria-modal="true" aria-labelledby="settingsHeading">
+      <div class="modal-head">
+        <h2 id="settingsHeading">三栖数据源与偏好设置</h2>
+        <button type="button" id="closeSettingsBtn" class="icon-close" aria-label="关闭">
+          <svg class="icon" viewBox="0 0 20 20" fill="none">
+            <path d="M5 5L15 15M15 5L5 15" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" />
+          </svg>
+        </button>
+      </div>
+
+      <div class="settings-tabs" role="tablist">
+        <button type="button" class="settings-tab-btn active" data-settings-tab="screen">影视 · Trakt/豆瓣</button>
+        <button type="button" class="settings-tab-btn" data-settings-tab="game">游戏 · Steam/PS5</button>
+        <button type="button" class="settings-tab-btn" data-settings-tab="book">书籍 · 微信读书</button>
+        <button type="button" class="settings-tab-btn" data-settings-tab="general">Obsidian & AI</button>
+      </div>
+
+      <form id="settingsForm" class="settings-form">
+        <!-- TAB 1: Screen (Trakt + TMDB + Douban) -->
+        <div class="settings-pane" data-settings-pane="screen">
+          <label class="form-field">
+            <span>Trakt 用户名（公开主页填用户名 + Client ID 即可同步）</span>
+            <input type="text" id="traktUsernameInput" class="input" placeholder="例如：ghosty" autocomplete="off" />
+          </label>
+          <label class="form-field">
+            <span>Trakt Client ID（在 trakt.tv/oauth/applications 创建获取）</span>
+            <input type="text" id="traktClientIdInput" class="input" placeholder="64位 Trakt Client ID" autocomplete="off" />
+          </label>
+          <div class="input-with-btn" style="align-items:center;">
+            <button type="button" id="traktDeviceAuthBtn" class="btn btn-soft">私密账号设备码授权</button>
+            <span id="traktAuthBadge" class="field-hint">公开主页无需点此授权</span>
+          </div>
+          <div id="traktDeviceBox" class="device-auth-card hidden"></div>
+
+          <label class="form-field">
+            <span>TMDB API Key / Read Token（自动补齐高清简体中文海报与剧照）</span>
+            <input type="password" id="tmdbKeyInput" class="input" placeholder="可选（未填自动走 Apple iTunes / Bangumi 免 Key 中文库）" autocomplete="off" />
+          </label>
+          <label class="form-field">
+            <span>豆瓣个人主页 ID（免 Key！自动同步豆瓣「看过/玩过/读过」与短评）</span>
+            <input type="text" id="doubanIdInput" class="input" placeholder="例如：douban.com/people/【这里的ID】/" autocomplete="off" />
+          </label>
+        </div>
+
+        <!-- TAB 2: Games (Steam + PS5 NPSSO + Switch note) -->
+        <div class="settings-pane hidden" data-settings-pane="game">
+          <label class="form-field">
+            <span>Steam 64位 ID（同步近期游玩、精确总时长与成就）</span>
+            <input type="text" id="steamIdInput" class="input" placeholder="76561198xxxxxxxxx" autocomplete="off" />
+          </label>
+          <label class="form-field">
+            <span>Steam Web API Key（steamcommunity.com/dev/apikey 获取）</span>
+            <input type="password" id="steamKeyInput" class="input" placeholder="32位 Steam API Key（搜游戏与拉中文评测免填）" autocomplete="off" />
+          </label>
+          <label class="form-field">
+            <span>PS5 / PSN 64位 NPSSO 令牌（同步 PS5 游玩时长与白金奖杯）</span>
+            <input type="password" id="psnNpssoInput" class="input" placeholder="登录 PlayStation 官网后打开 ca.account.sony.com/api/v1/ssocookie 复制" autocomplete="off" />
+            <small class="field-hint">Switch 独占游戏：可通过「豆瓣玩过」自动同步，或直接在展柜搜索框免配置输入中文名开聊。</small>
+          </label>
+        </div>
+
+        <!-- TAB 3: Books (WeRead) -->
+        <div class="settings-pane hidden" data-settings-pane="book">
+          <label class="form-field">
+            <span>微信读书 API Key (<code>WEREAD_API_KEY</code> · 已自动继承本机环境变量)</span>
+            <div class="input-with-btn">
+              <input type="password" id="wereadKeyInput" class="input" placeholder="wrk-xxxxxxxx" autocomplete="off" />
+              <button type="button" id="toggleKeyVisBtn" class="btn btn-ghost">显示</button>
+            </div>
+          </label>
+        </div>
+
+        <!-- TAB 4: Obsidian & AI Engine -->
+        <div class="settings-pane hidden" data-settings-pane="general">
+          <label class="form-field">
+            <span>分享海报默认署名</span>
+            <input type="text" id="authorSigInput" class="input" placeholder="例如：你的名字" />
+          </label>
+          <label class="form-field">
+            <span>主力 Obsidian Vault 根目录（留空自动识别并分归 读书/观影/游戏笔记）</span>
+            <input type="text" id="obsidianVaultInput" class="input" placeholder="留空自动使用本机 iCloud Obsidian 主库" />
+            <small id="obsidianDetectHint" class="field-hint">正在检测本机 Obsidian 知识库…</small>
+          </label>
+          <label class="form-field">
+            <span>AI 流式引擎</span>
+            <select id="llmModeSelect" class="input">
+              <option value="claude-cli">本机 Claude Code 引擎（免配置）</option>
+              <option value="openai-compatible">自定义 OpenAI 兼容接口</option>
+            </select>
+          </label>
+          <div id="customLlmFields" class="custom-llm-box hidden">
+            <input type="text" id="llmBaseUrlInput" class="input" placeholder="Base URL (https://api.openai.com/v1)" />
+            <input type="password" id="llmApiKeyInput" class="input" placeholder="API Key (sk-...)" autocomplete="off" />
+            <input type="text" id="llmModelInput" class="input" placeholder="Model (gpt-4o / deepseek-chat)" />
+          </div>
+        </div>
+
+        <div id="settingsFeedback" class="feedback hidden"></div>
+
+        <div class="modal-foot">
+          <button type="button" id="cancelSettingsBtn" class="btn btn-ghost">取消</button>
+          <button type="submit" id="saveSettingsBtn" class="btn btn-primary">保存并同步展柜</button>
+        </div>
+      </form>
+    </div>
+  </div>
+
+  <!-- Cross-Media Theme Curation Modal -->
+  <div id="themeCurationModal" class="modal-backdrop hidden">
+    <div class="modal-panel wide" role="dialog" aria-modal="true" aria-labelledby="themeCurationHeading">
+      <div class="modal-head">
+        <div class="modal-head-title">
+          <h2 id="themeCurationHeading">书 · 影 · 游 跨界主题策展</h2>
+          <div class="focus-switch" role="group" aria-label="视图切换">
+            <button type="button" class="focus-pill active" data-theme-tab="essay">跨界串讲长文</button>
+            <button type="button" class="focus-pill" data-theme-tab="poster">合集推荐海报</button>
+          </div>
+        </div>
+        <div class="modal-head-actions">
+          <button type="button" id="copyThemeCleanBtn" class="btn btn-ghost">复制纯享版</button>
+          <button type="button" id="downloadThemePosterBtn" class="btn btn-soft">下载海报</button>
+          <button type="button" id="archiveThemeObsidianBtn" class="btn btn-primary">归档 Obsidian</button>
+          <button type="button" id="closeThemeModalBtn" class="icon-close" aria-label="关闭">
+            <svg class="icon" viewBox="0 0 20 20" fill="none">
+              <path d="M5 5L15 15M15 5L5 15" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" />
+            </svg>
+          </button>
+        </div>
+      </div>
+
+      <div id="themeEssayPane" class="theme-modal-body">
+        <h3 id="themeTitleView" class="essay-title">正在串联跨媒介暗线…</h3>
+        <div id="themeThreadBox" class="recall-summary-box hidden">
+          <div class="recall-row">
+            <span class="recall-tag">共鸣暗线</span>
+            <p id="themeThreadText"></p>
+          </div>
+        </div>
+        <div id="themeEssayView" class="essay-prose"></div>
+      </div>
+
+      <div id="themePosterPane" class="theme-modal-body poster-bg hidden">
+        <article id="themePosterCard" class="theme-poster-card"></article>
+      </div>
+    </div>
+  </div>
+
+  <div id="toastContainer" class="toast-wrap" aria-live="polite"></div>
+
+  <script type="module" src="/app.js"></script>
+</body>
+</html>

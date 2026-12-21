@@ -1,78 +1,64 @@
-# Reading Reflection (`reading-reflection`)
+# Reading Reflection & Ninth Art (`GhostyCHEN/reading-reflection`)
 
-> **微信读书联动 · 掩卷漫谈深读共创 Skill + 微信读书风 Web 推书海报工坊**
+> **深读与声光记忆共创 Agent Skills 套件（附单屏自适应 Web 海报工坊 & Obsidian 第二大脑一键归档）**
 >
-> 专为解决一个最常见的阅读痛点：**刚合上一本书，胸口有千言万语，却堵在嘴边说不出来；想把这份好推荐给朋友，又不想写出千篇一律的 AI 内容梗概。**
+> 专为解决一个最普遍的文化体验痛点：**刚合上一本书、走出电影放映厅、或放下通关的游戏手柄，胸口有千言万语却堵在嘴边说不出来；想真诚推荐给朋友，又讨厌千篇一律的 AI 八股梗概；半年后再想起来，细节却已模糊。**
 
 兼容 **Claude Code**、**Antigravity**、**Codex**、**Cursor**、**Gemini CLI** 及 `.cc-switch` 等所有支持标准 `SKILL.md` 的 AI Agent 环境。
 
 ---
 
-## 核心特性
+## 本仓库包含两款通用 Skill（按需选用）
 
-1. **联动微信读书「最近刚读完」书单**
-   - 协同腾讯官方 [`Tencent/WeChatReading`](https://github.com/Tencent/WeChatReading)（`weread-skills`），严格过滤书架中 `finishReading == 1` 的最近读完书籍（同样兼容纸质书与无 API Key 的离线共读）。
-2. **开口前「静默深度备课」+ 唤醒本机 Obsidian 第二大脑历史记忆**
-   - 发起第一轮探讨前，自动拉取全书 **Top 20 大众高赞热门划线**、正反读者争鸣与你个人的私藏划线/想法；
-   - 自动扫描本机主力 Obsidian 库内 `微信读书/` 与 `读书笔记/` 的过往藏书批注（`💭`）、旧书评与划线（`📌`），在聊新书时精准唤醒你以前写下的真实思考，归档时全库藏书自动建立 `[[双链]]`。
-3. **三大书籍体裁自适应回路（自动识别 + 可一键切换）**
-   - 根据微信读书分类与简介自动分流为 **「历史社科」**、**「文学叙事」**、**「实用科普」** 三套专属大脑回路：
-     - *历史社科*：深挖微观个体 vs 制度结构与史观滤镜冷思考；
-     - *文学/悬疑推理*：**内外严格分流**——向内做读书笔记完整保留谜底真相与人物归宿防遗忘，向外写推书读后感与朋友圈卡强制开启**防剧透保护**；
-     - *健康/商业/方法工具*：探讨日常误区纠偏与适用边界，读书笔记自动转化为含 **Do / Don't 行动清单** 的速查手册。
-4. **「掩卷漫谈」替代「师生审问」**
-   - 严禁“这本书讲了什么 / 你学到了哪三点”式考问；每次带着书内具体切口与感受光谱抛砖引玉，通过**嘴替显影 + 纵向批判深挖 + 横向跨书旁征博引**，催化出只属于你的独家视角。
-5. **100% 第一人称推书读后感 + 微信读书/豆瓣纯享书评版一键复制**
-   - 站在用户第一人称（“我”）产出 **850~1500 字深度推荐向随笔** 与 **150 字朋友圈安利短文案**，内置反八股/反排比红线清单；提供 **「复制书评版」** 一键剥离 Markdown 符号直发微信读书/豆瓣书评框。
-6. **拼图式盘书 &「记忆唤醒型」读书笔记 + 交互式思维导图 + 3 张灵魂自测闪卡**
-   - 支持切换至「盘全书脉络」一起梳理回顾整本书，产出五段式记忆唤醒笔记与短词组三级 **交互式 SVG 思维导图**（滚轮缩放、拖拽漫游、分支折叠与 `@3x` 高清图片导出）；
-   - 同源提炼 **3 张半年防遗忘灵魂自测闪卡**（支持点击翻牌揭晓底牌、书架 **「30 秒旧书随机闪回」**，归档 Obsidian 时自动兼容 `Spaced Repetition` 插件 `#flashcards` 语法）。
-7. **一键归档至主力知识库 Obsidian（自动识别本机库 · 零插件 `.canvas` 白板 + 双链 `.md` + MOC 书单总表）**
-   - **免配置自动识别**：自动读取本机 `obsidian.json` 定位当前主力 Obsidian Vault 与 `读书笔记/` 目录，开箱即点 **「归档 Obsidian」**；
-   - **协同 `obsidian-weread-plugin` 无冲突双链**：若检测到 Vault 内已有 `微信读书/<书名>.md` 插件同步档，绝不覆盖原文件，自动建立 `[[微信读书/<书名>|微信读书原书划线档]]` 双向图谱连接；
-   - **成套书目文件夹 + 自动 MOC 总表**：按 `读书笔记/<书名>/` 一键写入 `<书名>-读书笔记.md`、`<书名>-思维导图.canvas`、`<书名>-读后感.md`，并幂等更新 `深读归档书单.md` 总索引，归档后通过 `obsidian://` 一键唤起桌面端打开。
-8. **内置微信读书风 Web 工作台（会话本地落盘 · 6 版式单张长图 & 3:4 滑动套图 · 多书主题串讲）**
-   - 会话自动持久化至本机 `~/.weread-reflection/sessions/`，实现 **CLI ⇄ Web 无缝接力**，支持流式生成中 **「停止」** 与任意轮次 **「修改重聊」**；
-   - 支持 **6 套独立版式单张长图** 与 **小红书/朋友圈 3:4 四张滑动套图** 一键 `@3x` 超清导出；
-   - 书架内置 **「多书主题串讲」**：勾选 2~5 本已读书籍即可流式产出《私人深读主题书单》横向串讲长文、多书合集推荐海报，并一键归档至 Obsidian `主题书单/`。
+| Skill 名称 | 适用范围 | Web 工坊端口 | 推荐人群 |
+| :--- | :--- | :---: | :--- |
+| **[`ninth-art`](skills/ninth-art/)** *(旗舰三栖版)* | **📚 书籍 + 🎬 影视 + 🎮 游戏**（微信读书 / Trakt × TMDB / 豆瓣 RSS / Steam / PS5 PSN / Switch） | `3457` | 同时看书、观影追剧、玩 PC/主机游戏，希望在 Obsidian 打通**书·影·游跨目录双向图谱** |
+| **[`reading-reflection`](skills/reading-reflection/)** *(纯粹读书版)* | **📚 专注微信读书与纸质书** | `3456` | 仅需微信读书书架联动、推书朋友圈海报与全书读书笔记 |
 
 ---
 
 ## 快速安装
 
 ```bash
-# 1. 安装前置微信读书官方 Skill
+# 前置（可选）：安装腾讯微信读书官方 Skill
 npx skills add Tencent/WeChatReading -g
 
-# 2. 全局安装本 Skill（含 Web 交互工作台）
+# 方式 A：安装旗舰「书·影·游」三栖版 ninth-art
+npx skills add GhostyCHEN/reading-reflection --skill ninth-art -g
+
+# 方式 B：安装纯粹微信读书版 reading-reflection
+npx skills add GhostyCHEN/reading-reflection --skill reading-reflection -g
+
+# 或一次性全局安装两款 Skill
 npx skills add GhostyCHEN/reading-reflection -g
 ```
 
-### 配置微信读书 API Key（可选）
-
-```bash
-export WEREAD_API_KEY="wrk-你的微信读书密钥"
-```
-> 也可在启动 Web 工作台后，直接点击页面右上角 **「API Key」** 在线填入并一键校验保存。
-
 ---
 
-## 使用方式
+## 核心亮点
 
-### 方式一：在任意 AI Agent 对话中直接唤醒
-
-- *“聊聊我最近刚读完的书”*
-- *“我刚读完《康熙的红票》，心里很有感触但说不出来，陪我聊聊写篇能推给朋友的读后感”*
-
-### 方式二：启动微信读书风 Web 工作台与朋友圈海报工坊
-
-对 AI 说 *“打开读后感 Web 页面”*，或直接运行内置启动脚本：
+### 1. `ninth-art` —— 第九艺术 · 书影游三栖深读与记忆工坊
+- **全平台完结记录同步 + 免配置中文直搜**：
+  - **📚 书籍**：微信读书网关（自动继承 `WEREAD_API_KEY` 与历史会话）+ 豆瓣「读过」；
+  - **🎬 影视**：**Trakt API v2**（公开主页免登录 / 8 位设备码 OAuth）× **TMDB (`zh-CN`)** 高清海报剧照 + **豆瓣 RSS「看过」**（免 Key 拉星级与短评）+ 国内高速免 Key 中文影视检索；
+  - **🎮 游戏**：**Steam Web API**（游玩小时数、成就进度 + 免 Key Steam 商店简体中文封面与玩家真实长评/差评痛点）+ **PS5 (`psn-api` NPSSO)**（同步 PS5 游玩时长与白金奖杯完成度）+ **Switch / 主机免 Key 接入**（豆瓣「玩过」同步 + Bangumi 中文游戏库秒搜）。
+- **三大媒介 × 十大体裁认知回路**：拒绝拿读书模板硬套电影与游戏——影视聚焦镜头留白、声画调度与散场后劲；游戏聚焦主动交互抉择（Agency）、核心循环（Core Loop）与关卡心流；悬疑推理作品向外严防泄底剧透，向内完整存档真相底牌。
+- **媒介自适应海报工坊（6 版式长图 + `3:4` 四张滑动套图）**：单屏 `100dvh` 界面随书/影/游智能切换术语，海报自动嵌入 **3D 书封 / 院线银幕票根 / 游戏通关成就铭牌** 与 `16:9` 宽银幕剧照，支持 `@3x` 超清导出与多平台纯享版复制（微信读书 / 豆瓣 / Letterboxd / Steam 评测 / 小黑盒）。
+- **Obsidian 三目录分治 + 全库跨媒介自动 `[[双链]]`**：自动识别本机 `obsidian.json` 主力库，按媒介分归 `读书笔记/`、`观影笔记/`、`游戏笔记/`（生成 `.md` 档案 + 免插件 JSON Canvas 1.0 `.canvas` 白板 + 3 张 `#flashcards` 灵魂自测闪卡 + 分类总表 MOC），并支持把 **「1 本书 + 1 部电影 + 1 款游戏」** 混选生成跨媒介主题策展海报与 MOC。
 
 ```bash
-bash ~/.agents/skills/reading-reflection/scripts/launch-web.sh
+# 启动 ninth-art 三栖 Web 工坊（http://127.0.0.1:3457）
+bash ~/.agents/skills/ninth-art/scripts/launch-web.sh
 ```
 
-随后在浏览器打开 **http://127.0.0.1:3456** 即可使用（默认自动调用本机 Claude Code 引擎流式生成，亦可在右上角设置中切换为任意 OpenAI 兼容 API）。
+### 2. `reading-reflection` —— 微信读书 · 掩卷漫谈与推书海报工坊
+- 联动微信读书 `finishReading == 1` 最近读完书单，开口前静默拉取全书 Top 20 高赞划线与读者争鸣；
+- 三大体裁回路（`历史社科 / 文学叙事 / 实用科普`），SSE 实时流式对话、第一人称推书随笔、6 套独立版式朋友圈书评海报 & `3:4` 滑动套图、五段式记忆唤醒读书笔记、交互式 SVG 思维导图、3 张灵魂自测闪卡与一键归档主力 Obsidian 库。
+
+```bash
+# 启动 reading-reflection 读书 Web 工坊（http://127.0.0.1:3456）
+bash ~/.agents/skills/reading-reflection/scripts/launch-web.sh
+```
 
 ---
 
@@ -80,17 +66,18 @@ bash ~/.agents/skills/reading-reflection/scripts/launch-web.sh
 
 ```text
 reading-reflection/
-├── SKILL.md                          # Agent Skill 核心状态机与交互规范
-├── references/
-│   ├── co-reader-dialogue-guide.md   # 「掩卷漫谈」话术、嘴替显影与横向旁征博引指南
-│   ├── recommendation-frameworks.md  # 第一人称推书结构与反 AI 腔红线清单
-│   └── book-notes-framework.md       # 记忆唤醒型读书笔记、体裁分支导图与 Obsidian 导出规范
-├── scripts/
-│   └── launch-web.sh                 # Web 工作台一键启动脚本
-└── web/                              # 微信读书风格单屏 Web 工作台 & 6 版式海报工坊
-    ├── server.mjs                    # Node.js 服务端（微信读书网关代理 + SSE 流式引擎 + Obsidian 直存）
-    ├── DESIGN.md                     # 视觉与版式设计规范
-    └── public/                       # 前端单屏视图、SVG 交互式导图、JSON Canvas 导出与 @3x 截图引擎
+├── README.md
+└── skills/
+    ├── ninth-art/            # 旗舰版：书 · 影 · 游 三栖深读共创 Skill & Web 工坊 (port 3457)
+    │   ├── SKILL.md
+    │   ├── references/
+    │   ├── scripts/launch-web.sh
+    │   └── web/
+    └── reading-reflection/   # 纯粹版：微信读书深读共创 Skill & Web 工坊 (port 3456)
+        ├── SKILL.md
+        ├── references/
+        ├── scripts/launch-web.sh
+        └── web/
 ```
 
 ## License

@@ -1,0 +1,10 @@
+{
+  "name": "ninth-art-studio",
+  "version": "1.0.0",
+  "private": true,
+  "type": "module",
+  "dependencies": {
+    "modern-screenshot": "^4.6.0",
+    "psn-api": "^2.13.0"
+  }
+}
