@@ -820,8 +820,14 @@ async function selectWork(workMeta) {
     .join(' · ');
 
   if (workMeta.proxyCover) {
-    $('stageBookCover').src = workMeta.proxyCover;
-    $('stageBookCover').classList.remove('hidden');
+    const imgEl = $('stageBookCover');
+    imgEl.onerror = () => {
+      imgEl.classList.add('hidden');
+      $('stageCoverFallback').textContent = workMeta.title.slice(0, 2);
+      $('stageCoverFallback').classList.remove('hidden');
+    };
+    imgEl.src = workMeta.proxyCover;
+    imgEl.classList.remove('hidden');
     $('stageCoverFallback').classList.add('hidden');
   } else {
     $('stageBookCover').classList.add('hidden');
@@ -856,12 +862,16 @@ async function selectWork(workMeta) {
     });
     if (!state.activeWork || state.activeWork.itemId !== workMeta.itemId) return;
     state.activePrep = prep;
-    // Backfill enriched cover/backdrop/creator onto activeWork
-    if (prep.info?.proxyCover && !state.activeWork.proxyCover) {
+    // Backfill enriched cover/backdrop/creator onto activeWork (also heals broken legacy Steam covers)
+    if (
+      prep.info?.proxyCover &&
+      (!state.activeWork.proxyCover || prep.info.proxyCover !== state.activeWork.proxyCover)
+    ) {
       state.activeWork.cover = prep.info.cover;
       state.activeWork.proxyCover = prep.info.proxyCover;
-      $('stageBookCover').src = prep.info.proxyCover;
-      $('stageBookCover').classList.remove('hidden');
+      const imgEl = $('stageBookCover');
+      imgEl.src = prep.info.proxyCover;
+      imgEl.classList.remove('hidden');
       $('stageCoverFallback').classList.add('hidden');
     }
     if (prep.info?.proxyBackdrop) {

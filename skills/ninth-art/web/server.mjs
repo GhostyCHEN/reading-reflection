@@ -37,6 +37,7 @@ import {
   startTraktDeviceAuth,
   pollTraktDeviceToken,
   resolveSteamId64,
+  fetchSteamAssetsBatch,
   fetchSteamPlayedGames,
   fetchPsnPlayedGames,
   searchUnifiedMedia,
@@ -828,10 +829,21 @@ const server = http.createServer(async (req, res) => {
       if (parsedUrl.hostname.endsWith('doubanio.com')) {
         headers.Referer = 'https://movie.douban.com/';
       }
-      const upstream = await fetch(parsedUrl.toString(), {
+      let upstream = await fetch(parsedUrl.toString(), {
         headers,
         signal: AbortSignal.timeout(9_000),
       });
+      // Auto-heal legacy Steam /library_600x900(_2x).jpg 404s for 2025/2026 hashed-asset games!
+      if (!upstream.ok && parsedUrl.hostname.endsWith('steamstatic.com')) {
+        const appMatch = parsedUrl.pathname.match(/\/apps\/(\d+)\//);
+        if (appMatch) {
+          const ast = (await fetchSteamAssetsBatch([appMatch[1]])).get(appMatch[1]);
+          const altUrl = /hero/i.test(parsedUrl.pathname) ? ast?.backdrop || ast?.cover : ast?.cover || ast?.backdrop;
+          if (altUrl && altUrl !== parsedUrl.toString()) {
+            upstream = await fetch(altUrl, { headers, signal: AbortSignal.timeout(9_000) });
+          }
+        }
+      }
       if (!upstream.ok) {
         res.writeHead(upstream.status);
         res.end('Upstream image error');

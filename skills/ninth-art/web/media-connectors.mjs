@@ -1027,6 +1027,65 @@ async function fetchSteamKeylessProfileGames(steamId64) {
   return { games, privacy };
 }
 
+export async function fetchSteamAssetsBatch(appids = []) {
+  const uniqueIds = Array.from(
+    new Set(appids.map((id) => Number(id)).filter((n) => Number.isFinite(n) && n > 0))
+  );
+  const result = new Map();
+  const missing = [];
+  for (const id of uniqueIds) {
+    const hit = cacheGet(`steam-assets:${id}`);
+    if (hit) result.set(String(id), hit);
+    else missing.push(id);
+  }
+  if (missing.length === 0) return result;
+
+  try {
+    const input = encodeURIComponent(
+      JSON.stringify({
+        ids: missing.slice(0, 30).map((appid) => ({ appid })),
+        context: { language: 'schinese', country_code: 'CN' },
+        data_request: { include_assets: true },
+      })
+    );
+    const resp = await fetch(
+      `https://api.steampowered.com/IStoreBrowseService/GetItems/v1/?input_json=${input}`,
+      { signal: AbortSignal.timeout(7_000) }
+    );
+    if (!resp.ok) return result;
+    const json = await resp.json();
+    const base = 'https://shared.akamai.steamstatic.com/store_item_assets/';
+    for (const item of json?.response?.store_items || []) {
+      const id = String(item.appid || item.id || '');
+      const a = item.assets || {};
+      const fmt = a.asset_url_format || (id ? `steam/apps/${id}/\${FILENAME}` : '');
+      const build = (file) => (file && fmt ? base + fmt.replace('${FILENAME}', file) : '');
+      const cover =
+        build(a.library_capsule_2x) ||
+        build(a.library_capsule) ||
+        build(a.hero_capsule_2x) ||
+        build(a.header_2x) ||
+        build(a.header) ||
+        build(a.main_capsule_2x) ||
+        build(a.main_capsule);
+      const backdrop =
+        build(a.library_hero_2x) ||
+        build(a.library_hero) ||
+        build(a.header_2x) ||
+        build(a.header) ||
+        cover;
+      if (id && (cover || backdrop)) {
+        const entry = { cover, backdrop };
+        cacheSet(`steam-assets:${id}`, entry, 30 * 60_000);
+        result.set(id, entry);
+      }
+    }
+  } catch {
+    // ignore
+  }
+  return result;
+}
+
 async function fetchSteamChineseTitleQuick(appid) {
   const cacheKey = `steam-title:${appid}`;
   const cached = cacheGet(cacheKey);
@@ -1113,18 +1172,25 @@ export async function fetchSteamPlayedGames(cfg = {}) {
     }
   }
 
+  const assetsMap = await fetchSteamAssetsBatch(picked.map((g) => g.appid));
+
   const enriched = await Promise.all(
     picked.map(async (g) => {
       const appid = g.appid;
       const cn = appid ? await fetchSteamChineseTitleQuick(appid) : null;
+      const ast = appid ? assetsMap.get(String(appid)) : null;
       const hours = Math.round((Number(g.playtime_forever || 0) / 60) * 10) / 10;
-      const cover = appid
-        ? `https://shared.cloudflare.steamstatic.com/store_item_assets/steam/apps/${appid}/library_600x900_2x.jpg`
-        : '';
-      const backdrop =
+      const cover =
+        ast?.cover ||
         cn?.headerImg ||
         (appid
-          ? `https://shared.cloudflare.steamstatic.com/store_item_assets/steam/apps/${appid}/library_hero.jpg`
+          ? `https://shared.akamai.steamstatic.com/store_item_assets/steam/apps/${appid}/library_600x900_2x.jpg`
+          : '');
+      const backdrop =
+        ast?.backdrop ||
+        cn?.headerImg ||
+        (appid
+          ? `https://shared.akamai.steamstatic.com/store_item_assets/steam/apps/${appid}/library_hero.jpg`
           : '');
       const title = cn?.name || g.name || `Steam #${appid}`;
       const category = cn?.genres || 'PC 游戏';
@@ -1561,10 +1627,20 @@ export async function searchUnifiedMedia(keyword, mediaFilter = 'all', cfg = {})
         const out = [];
         const seenNames = new Set();
 
-        for (const s of (steamResp.items || []).slice(0, 4)) {
+        const steamSlice = (steamResp.items || []).slice(0, 4);
+        const searchAssets = await fetchSteamAssetsBatch(steamSlice.map((s) => s.id));
+
+        for (const s of steamSlice) {
           const appid = s.id;
-          const cover = `https://shared.cloudflare.steamstatic.com/store_item_assets/steam/apps/${appid}/library_600x900_2x.jpg`;
-          const backdrop = `https://shared.cloudflare.steamstatic.com/store_item_assets/steam/apps/${appid}/library_hero.jpg`;
+          const ast = searchAssets.get(String(appid));
+          const cover =
+            ast?.cover ||
+            s.tiny_image ||
+            `https://shared.akamai.steamstatic.com/store_item_assets/steam/apps/${appid}/library_600x900_2x.jpg`;
+          const backdrop =
+            ast?.backdrop ||
+            s.tiny_image ||
+            `https://shared.akamai.steamstatic.com/store_item_assets/steam/apps/${appid}/library_hero.jpg`;
           const genre = detectTriMediaCircuit('game', { title: s.name });
           seenNames.add(s.name.toLowerCase());
           out.push({
@@ -1959,17 +2035,19 @@ export async function prepGameWork(body = {}, cfg = {}) {
     });
   }
 
+  const steamAsset = appid ? (await fetchSteamAssetsBatch([appid])).get(String(appid)) : null;
+  const bodyCoverIsLegacy = /library_600x900(_2x)?\.jpg$/i.test(String(body.cover || ''));
   const cover =
-    body.cover ||
-    (appid
-      ? `https://shared.cloudflare.steamstatic.com/store_item_assets/steam/apps/${appid}/library_600x900_2x.jpg`
-      : bgmFull?.poster || '');
-  const backdrop =
-    body.backdrop ||
+    steamAsset?.cover ||
+    (!bodyCoverIsLegacy ? body.cover : '') ||
     steamDetail?.headerImg ||
-    (appid
-      ? `https://shared.cloudflare.steamstatic.com/store_item_assets/steam/apps/${appid}/library_hero.jpg`
-      : cover);
+    bgmFull?.poster ||
+    '';
+  const backdrop =
+    steamAsset?.backdrop ||
+    steamDetail?.headerImg ||
+    body.backdrop ||
+    cover;
   const intro = steamDetail?.shortDesc || body.intro || bgmFull?.summary || '';
   const category = steamDetail?.genres || body.category || '电子游戏';
   const developer =
