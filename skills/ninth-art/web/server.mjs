@@ -495,7 +495,7 @@ function buildPrepSummaryForPrompt(prep, otherWorks = []) {
   }
   if (prep?.obsidianMemories?.length) {
     lines.push(
-      '【用户本机 Obsidian 第二大脑中的跨书·影·游关联历史记忆（真实旧评、批注与划线 · 探讨或成文时若契合请自然唤醒跨界共鸣！）】'
+      '【用户本机 Obsidian 第二大脑中的历史笔记（仅供参考 · 只有当与当前作品存在真实深层的母题/机制/史观同构时才可提及；若无真正契合则宁缺毋滥，严禁硬扯无关作品做比喻）】'
     );
     for (const mem of prep.obsidianMemories.slice(0, 5)) {
       const parts = [`[${mem.mediaHint}]《${mem.title}》`];
@@ -507,8 +507,8 @@ function buildPrepSummaryForPrompt(prep, otherWorks = []) {
   }
   if (otherWorks?.length) {
     lines.push(
-      `【用户展柜中近期完结的其他书·影·游作品（供跨界旁征博引）】${otherWorks
-        .slice(0, 22)
+      `【用户近期完结的其他作品（仅作背景感知，绝非必用清单！严禁为凑跨界关联而拿风格/题材风马牛不相及的作品强行类比或打比方）】：${otherWorks
+        .slice(0, 16)
         .map((w) => `[${w.mediaType === 'screen' ? '影' : w.mediaType === 'game' ? '游' : '书'}]《${w.title}》`)
         .join('、')}`
     );
@@ -523,7 +523,7 @@ const CO_COMPANION_STREAM_PROMPT = `你是「第九艺术 · 书影游深读工�
 1. 严禁审问式空泛提问（绝对禁止问：“它讲了什么？”“你最大的三个收获是什么？”“这款游戏优缺点是什么？”）。
 2. 每次开口必带「具象靶子 + 体感光谱」：
    - 第 1 轮破冰：结合备课资料里的具体名场面/高频划线/核心玩法抉择（若用户有个人打分、游玩时长或私藏批注则优先点出！），抛出两种截然不同的体感倾向，让用户毫不费力接上第一句话。
-   - 后续轮次：每轮只聊透 1 个切口！先做“嘴替显影”擦亮用户的直觉，再往纵深推半步（跨书·影·游对照联动，或探讨作品里值得保留冷思考的棱角/设计遗憾）。
+   - 后续轮次：每轮只聊透 1 个切口！先做“嘴替显影”擦亮用户的直觉，再往纵深推半步（探讨作品里值得保留冷思考的棱角/设计遗憾；仅当存在真正深层的母题或机制同构时，才自然带入跨作品对照，绝不为了凑关联硬扯无关作品）。
 3. 正文精炼自然：控制在 130~230 字，像深夜和挚友聊刚看完的好片好游好书。
 
 【流式输出格式铁律（严禁输出 JSON 或代码块）】：
@@ -541,10 +541,11 @@ const SYNTHESIS_STREAM_PROMPT = `你是「第一人称真诚安利评论（书�
 请根据【深度备课资料】与【探讨记录】，100% 站在用户本人的第一人称视角（“我”），实时产出一套既有独特个人棱角、又能直接拿去发朋友圈海报、豆瓣、Letterboxd 或 Steam 评测框的深度随笔与短评卡片。
 
 严格遵守成文与反 AI 八股铁律：
-1. 100% 用户第一人称（“我”）：用户在对话中流露的真实体感、偏好与批判棱角是唯一灵魂；跨书·影·游参照自然内化为“我”的联想，绝不出现“AI 认为/伙伴提到”。
+1. 100% 用户第一人称（“我”）：用户在对话中流露的真实体感、偏好与批判棱角是唯一灵魂；绝不出现“AI 认为/伙伴提到”。
 2. 主正文（850~1400 字）：直接从散场黑屏、放下手柄或合上书页那一刻的私人震动/反差破题；织入具象细节（原书金句、电影镜头细节或游戏亲手抉择瞬间）与清醒的思辨分寸；结尾点出最想推荐给什么样的人、在什么时刻打开它。不加生硬的“一、二、三”八股小标题。
 3. 分享海报短文案（130~185 字）：口语化、有呼吸感与锋芒，最多 2 段。
-4. 反 AI 腔红线（出现即违规）：严禁使用“总而言之/综上所述/不可多得的佳作/振聋发聩/醍醐灌顶/画卷/视听盛宴/光影交错/直击人性深渊/打击感十足/沉浸感拉满/第九艺术的巅峰”，严禁连续“不是A，而是B”机械排比。
+4. 克制关联红线（宁缺毋滥）：严禁强行关联、生搬硬套或拉郎配！绝对禁止为了显得有“跨界联动”，把展柜或笔记里毫不相干的书、电影或游戏硬塞进正文当比喻（例如聊暗黑武侠动作游戏硬扯喜剧电影里的桥段）。只有当两部作品在核心母题、设计机制、历史脉络或情绪质地上有真实深层同构，或用户在对话中主动提及时，才可自然参照；否则就专注把当前作品本身写透！
+5. 反 AI 腔红线（出现即违规）：严禁使用“总而言之/综上所述/不可多得的佳作/振聋发聩/醍醐灌顶/画卷/视听盛宴/光影交错/直击人性深渊/打击感十足/沉浸感拉满/第九艺术的巅峰”，严禁连续“不是A，而是B”机械排比。
 
 【流式输出格式铁律（严禁输出 JSON 或代码块）】：
 严格依次按以下 8 个 ===标记=== 输出纯文本：
@@ -1431,7 +1432,7 @@ const server = http.createServer(async (req, res) => {
         const transcript = messages
           .map((m) => `${m.role === 'user' ? '【用户】' : '【共创伙伴】'}：${m.content}`)
           .join('\n\n');
-        userPrompt += `以下是目前的【对话记录】：\n${transcript}\n\n请顺着用户最后一句话继续深入：先做“嘴替显影”，再自然带入跨书·影·游参照（优先呼应上面 Obsidian 第二大脑旧笔记或展柜已完结作品）或探讨一处值得冷思考的棱角；控制在 130~230 字，末尾严格输出 ===ANCHORS=== 与 ===READY===。`;
+        userPrompt += `以下是目前的【对话记录】：\n${transcript}\n\n请顺着用户最后一句话继续深入：先做“嘴替显影”，再往深处探讨一处值得冷思考的棱角或机制张力（只有当确有深层母题/机制共鸣时才可顺手做跨作品对照，若无契合参照绝不强行硬凑无关作品）；控制在 130~230 字，末尾严格输出 ===ANCHORS=== 与 ===READY===。`;
       }
 
       initSse(res);
@@ -1511,12 +1512,16 @@ const server = http.createServer(async (req, res) => {
       const messages = Array.isArray(body.messages) ? body.messages : [];
       const otherWorks = Array.isArray(body.otherWorks) ? body.otherWorks : [];
 
-      const prepBlock = buildPrepSummaryForPrompt(prep, otherWorks);
       const transcript = messages.length
         ? messages
             .map((m) => `${m.role === 'user' ? '【用户真实表达】' : '【探讨引导】'}：${m.content}`)
             .join('\n\n')
         : '（用户希望直接基于本作品核心张力与冷思考生成第一人称推荐长评与分享海报短评）';
+      // Only pass otherWorks that were actually discussed in the dialogue — never dump unrelated shelf titles into final essay!
+      const mentionedOtherWorks = otherWorks.filter(
+        (w) => w?.title && transcript.includes(String(w.title).split(/[：:（(\s]/)[0])
+      );
+      const prepBlock = buildPrepSummaryForPrompt(prep, mentionedOtherWorks);
 
       const userPrompt = `【作品深度备课资料】\n${prepBlock}\n\n${circuit.synthesisDirective}\n\n【探讨全记录】\n${transcript}\n\n请严格站在用户第一人称（“我”）视角，依次按 8 个 ===标记=== 流式输出《${prep?.info?.title || ''}》的深度评论与分享海报短文案。`;
 
@@ -1569,12 +1574,15 @@ const server = http.createServer(async (req, res) => {
       const otherWorks = Array.isArray(body.otherWorks) ? body.otherWorks : [];
       const spec = getMediaArchiveSpec(prep?.info?.mediaType || circuit.mediaType);
 
-      const prepBlock = buildPrepSummaryForPrompt(prep, otherWorks);
       const transcript = messages.length
         ? messages
             .map((m) => `${m.role === 'user' ? '【用户关注点】' : '【复盘引导】'}：${m.content}`)
             .join('\n\n')
         : '（用户希望基于全作脉络与高光细节，直接生成高密度记忆唤醒档案、短词思维导图与3张灵魂自测闪卡）';
+      const mentionedOtherWorks = otherWorks.filter(
+        (w) => w?.title && transcript.includes(String(w.title).split(/[：:（(\s]/)[0])
+      );
+      const prepBlock = buildPrepSummaryForPrompt(prep, mentionedOtherWorks);
 
       const userPrompt = `【作品深度备课资料】\n${prepBlock}\n\n【探讨复盘记录】\n${transcript}\n\n【当前体裁专属四节结构要求（${circuit.label}）】：\n${circuit.notesStructureSpec}\n\n【===MINDMAP_MD=== 导图分支要求】：\n${circuit.mindmapBranchGuide} 每节点严格 6~18 字！\n\n请为《${prep?.info?.title || ''}》实时流式生成${spec.suffixNote}、短词思维导图树与 3 张防遗忘灵魂闪卡（严格按 6 个 ===标记=== 输出）。`;
 
