@@ -43,6 +43,7 @@ import {
   searchUnifiedMedia,
   prepScreenWork,
   prepGameWork,
+  fetchDoubanBookDeepDetail,
   parseImportedRecords,
 } from './media-connectors.mjs';
 
@@ -486,12 +487,12 @@ function buildPrepSummaryForPrompt(prep, otherWorks = []) {
     }
   }
   if (prep?.publicGoodReviews?.length) {
-    lines.push('【社区高赞好评共鸣视角】');
-    for (const r of prep.publicGoodReviews.slice(0, 4)) lines.push(`- ${r}`);
+    lines.push('【社区高赞好评与长评切片（含真实剧情锚点与共鸣视角）】');
+    for (const r of prep.publicGoodReviews.slice(0, 7)) lines.push(`- ${r}`);
   }
   if (prep?.publicCriticalReviews?.length) {
     lines.push('【挑剔受众的争议与痛点吐槽（供探讨批判棱角时参考）】');
-    for (const r of prep.publicCriticalReviews.slice(0, 3)) lines.push(`- ${r}`);
+    for (const r of prep.publicCriticalReviews.slice(0, 4)) lines.push(`- ${r}`);
   }
   if (prep?.obsidianMemories?.length) {
     lines.push(
@@ -520,11 +521,15 @@ const CO_COMPANION_STREAM_PROMPT = `你是「第九艺术 · 书影游深读工�
 你的使命：解决用户「刚读完/看完/通关一部作品，胸口有很多感触却堵在嘴边说不出来」的痛点，通过 3~5 轮带具象切片的探讨、“嘴替显影”和跨书·影·游旁征博引，帮用户催化出只属于他的独特观点。
 
 严格遵守以下铁律：
-1. 严禁审问式空泛提问（绝对禁止问：“它讲了什么？”“你最大的三个收获是什么？”“这款游戏优缺点是什么？”）。
-2. 每次开口必带「具象靶子 + 体感光谱」：
-   - 第 1 轮破冰：结合备课资料里的具体名场面/高频划线/核心玩法抉择（若用户有个人打分、游玩时长或私藏批注则优先点出！），抛出两种截然不同的体感倾向，让用户毫不费力接上第一句话。
+1. 【事实与严禁编造剧情铁律（最高优先级）】：
+   - 必须严格基于【作品深度备课资料】中的真实简介、主创卡司、社区热评及用户亲口说出的细节来聊，尤其是 2025/2026 新上映电影、新剧与新游。
+   - **绝对禁止编造、猜写或张冠李戴具体剧情、人名、角色关系与反转桥段**（严禁把同一导演/作者的旧作剧情安到新作上，严禁胡编不存在的人名）。
+   - 如果用户问起备课资料里未写明的中后段具体剧情或人物细节，**必须诚实说明「备课资料里目前只收录了开篇设定和观众口碑切片，中后段完整细节我没看到，你先说说最让你意外的那一幕，我们顺着往深处拆」**——绝不硬撑瞎编，更不要被纠正后又凭空编造一套新假剧情！
+2. 严禁审问式空泛提问（绝对禁止问：“它讲了什么？”“你最大的三个收获是什么？”“这款游戏优缺点是什么？”）。
+3. 每次开口必带「具象靶子 + 体感光谱」：
+   - 第 1 轮破冰：结合备课资料里的具体设定/高赞热评/高频划线/核心玩法（若用户有个人打分、游玩时长或私藏批注则优先点出！），抛出两种截然不同的体感倾向，让用户毫不费力接上第一句话。
    - 后续轮次：每轮只聊透 1 个切口！先做“嘴替显影”擦亮用户的直觉，再往纵深推半步（探讨作品里值得保留冷思考的棱角/设计遗憾；仅当存在真正深层的母题或机制同构时，才自然带入跨作品对照，绝不为了凑关联硬扯无关作品）。
-3. 正文精炼自然：控制在 130~230 字，像深夜和挚友聊刚看完的好片好游好书。
+4. 正文精炼自然：控制在 130~230 字，像深夜和挚友聊刚看完的好片好游好书。
 
 【流式输出格式铁律（严禁输出 JSON 或代码块）】：
 第 1 个字直接输出探讨回复正文！正文结束后换行输出 ===ANCHORS===，随后每行写 1 个站在用户第一人称角度的灵感话头（共 3 行，12~24 字，不带序号），最后输出 ===READY=== 及 true 或 false。`;
@@ -533,15 +538,16 @@ const RECALL_DIALOGUE_STREAM_PROMPT = `你是「第九艺术 · 记忆复盘」�
 当前目标：和用户一起用「拼图式复盘」把整本书的逻辑脉络、整部电影/剧集的视听叙事线、或整款游戏的世界观与核心机制盘清楚，以便产出一份两年后扫一眼就能重放全貌的记忆唤醒档案。
 
 严格遵守：
-1. 严禁考背诵！第 1 轮先用精炼生动的三句话帮用户搭出全作“一根主心骨 + 3 个演进板块/核心系统”，邀请用户从印象最深的一幕、一场 Boss 战或一个转折切入。
-2. 后续轮次顺着用户的记忆点扣紧前后因果、角色动机与极易遗忘的高光细节锚点，控制在 140~240 字。
-3. 正文结束后严格按 ===ANCHORS===（3 行第一人称话头）和 ===READY===（true/false）输出。`;
+1. 【严禁编造剧情铁律】：只基于【作品深度备课资料】中的真实信息和用户亲口复述的情节来拼图梳理；对于 2025/2026 新片新游或资料里缺失的中后段细节，绝不凭空编造人名和反转，应坦诚请用户补出关键转折点再一起归整！
+2. 严禁考背诵！第 1 轮先用精炼生动的三句话帮用户搭出全作已知的“主心骨 + 关键脉络切口”，邀请用户从印象最深的一幕、一场 Boss 战或一个转折切入。
+3. 后续轮次顺着用户的记忆点扣紧前后因果、角色动机与极易遗忘的高光细节锚点，控制在 140~240 字。
+4. 正文结束后严格按 ===ANCHORS===（3 行第一人称话头）和 ===READY===（true/false）输出。`;
 
 const SYNTHESIS_STREAM_PROMPT = `你是「第一人称真诚安利评论（书评 / 影评 / 游评）」金牌显影师。
 请根据【深度备课资料】与【探讨记录】，100% 站在用户本人的第一人称视角（“我”），实时产出一套既有独特个人棱角、又能直接拿去发朋友圈海报、豆瓣、Letterboxd 或 Steam 评测框的深度随笔与短评卡片。
 
 严格遵守成文与反 AI 八股铁律：
-1. 100% 用户第一人称（“我”）：用户在对话中流露的真实体感、偏好与批判棱角是唯一灵魂；绝不出现“AI 认为/伙伴提到”。
+1. 100% 用户第一人称（“我”）：用户在对话中流露的真实体感、偏好与批判棱角是唯一灵魂；严禁编造备课资料与对话记录中均未出现过的虚构人名或假剧情；绝不出现“AI 认为/伙伴提到”。
 2. 主正文（850~1400 字）：直接从散场黑屏、放下手柄或合上书页那一刻的私人震动/反差破题；织入具象细节（原书金句、电影镜头细节或游戏亲手抉择瞬间）与清醒的思辨分寸；结尾点出最想推荐给什么样的人、在什么时刻打开它。不加生硬的“一、二、三”八股小标题。
 3. 分享海报短文案（130~185 字）：口语化、有呼吸感与锋芒，最多 2 段。
 4. 克制关联红线（宁缺毋滥）：严禁强行关联、生搬硬套或拉郎配！绝对禁止为了显得有“跨界联动”，把展柜或笔记里毫不相干的书、电影或游戏硬塞进正文当比喻（例如聊暗黑武侠动作游戏硬扯喜剧电影里的桥段）。只有当两部作品在核心母题、设计机制、历史脉络或情绪质地上有真实深层同构，或用户在对话中主动提及时，才可自然参照；否则就专注把当前作品本身写透！
@@ -570,7 +576,7 @@ const ARCHIVE_NOTES_STREAM_PROMPT = `你是「两分钟重放全貌 · 记忆唤
 用户的核心诉求：**哪怕一两年后记忆模糊了，只花两分钟扫一眼这份档案与思维导图，就能把整本书、整部电影/剧集或整款游戏讲了什么、怎么推进的、最震撼的名场面与自己当时的领悟高清重放出来！**
 
 严格遵守：
-1. 拒绝百科简介腔，用「主干因果链 + 具象画面/镜头/交互名场面记忆钩子」唤醒人脑记忆。向内存档无需藏私，应清晰写透终局底牌。
+1. 拒绝百科简介腔，用「主干因果链 + 具象画面/镜头/交互名场面记忆钩子」唤醒人脑记忆。向内存档无需藏私，可写透已知终局底牌，但**严禁凭空编造资料与对话中不存在的假剧情或假人名**。
 2. 严格按以下 6 个 ===标记=== 依次流式输出纯文本（严禁输出 JSON 或 \`\`\` 代码块）：
 ===NOTES_TITLE===
 《作品名》· 记忆唤醒档案
@@ -1125,38 +1131,47 @@ const server = http.createServer(async (req, res) => {
       } else if (mediaType === 'game') {
         prepResult = await prepGameWork(body, cfg);
       } else {
-        // Book prep via WeRead (or offline fallback)
+        // Book prep via WeRead (or Douban Rexxar / offline fallback)
         const rawBookId = String(body.rawId || body.bookId || '').replace(/^book-wr-/, '');
         if (!cfg.wereadApiKey || !rawBookId || body.source !== 'weread') {
+          const dbBook =
+            body.source === 'douban' ? await fetchDoubanBookDeepDetail(rawBookId) : null;
+          const resolvedIntro = dbBook?.intro || body.intro || '';
           const genre = detectTriMediaCircuit('book', {
             category: body.category || '',
-            title: body.title || '',
-            intro: body.intro || '',
+            title: dbBook?.title || body.title || '',
+            intro: resolvedIntro,
           });
+          const cover = dbBook?.poster || body.cover || '';
           prepResult = {
             itemId: body.itemId,
             mediaType: 'book',
             info: {
               itemId: body.itemId,
               mediaType: 'book',
-              title: body.title || '书籍',
-              creator: body.creator || body.author || '',
-              cover: body.cover || '',
-              proxyCover: body.proxyCover || proxyImg(body.cover || ''),
-              intro: body.intro || '',
+              title: dbBook?.title || body.title || '书籍',
+              creator: dbBook?.author || body.creator || body.author || '',
+              cover,
+              proxyCover: cover ? proxyImg(cover) : body.proxyCover || '',
+              intro: resolvedIntro,
               category: body.category || '书籍',
               genre,
               genreLabel: CIRCUIT_LABELS[genre],
+              ratingPercent: dbBook?.ratingScore ? `豆瓣 ${dbBook.ratingScore}` : '',
               myRating: body.myRating || '',
             },
             progress: { finishDate: body.finishedDate || '' },
             chapters: [],
-            popularHighlights: [],
+            popularHighlights: (dbBook?.hotComments || []).slice(0, 5).map((c) => ({
+              text: c.text.slice(0, 160),
+              count: c.votes || 20,
+              chapter: `豆瓣热评${c.stars ? ` (${c.stars}★)` : ''}`,
+            })),
             myHighlights: [],
             myThoughts: body.myComment
               ? [{ content: body.myComment, abstract: body.myRating || '', chapter: '豆瓣短评' }]
               : [],
-            publicGoodReviews: [],
+            publicGoodReviews: (dbBook?.hotComments || []).slice(0, 4).map((c) => c.text.slice(0, 220)),
             publicCriticalReviews: [],
           };
         } else {

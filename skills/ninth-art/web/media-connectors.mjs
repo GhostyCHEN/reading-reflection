@@ -1793,38 +1793,193 @@ async function fetchBangumiFullDetail(bgmId) {
   }
 }
 
+async function fetchDoubanScreenDeepDetail(title, explicitDoubanId = '', isShow = false) {
+  let dbId = String(explicitDoubanId || '').trim();
+  let sugIsShow = Boolean(isShow);
+  if (!dbId && title) {
+    const hits = await searchDoubanMovieSuggest(title);
+    const norm = String(title).replace(/[《》\s·:：-]/g, '').toLowerCase();
+    const matched =
+      hits.find((h) => String(h.title || '').replace(/[《》\s·:：-]/g, '').toLowerCase() === norm) ||
+      hits.find((h) => String(h.title || '').toLowerCase().includes(String(title).toLowerCase().slice(0, 3))) ||
+      hits[0];
+    if (matched?.doubanId) {
+      dbId = matched.doubanId;
+      sugIsShow = matched.isShow;
+    }
+  }
+  if (!dbId || !/^\d+$/.test(dbId)) return null;
+
+  const cacheKey = `douban-screen-deep:${dbId}`;
+  const cached = cacheGet(cacheKey);
+  if (cached) return cached;
+
+  const mkHdr = (kindPath) => ({
+    'User-Agent':
+      'Mozilla/5.0 (iPhone; CPU iPhone OS 17_5 like Mac OS X) AppleWebKit/605.1.15 (KHTML, like Gecko) Version/17.5 Mobile/15E148 Safari/604.1',
+    Referer: `https://m.douban.com/${kindPath}/subject/${dbId}/`,
+    Accept: 'application/json',
+  });
+
+  const primaryKind = sugIsShow ? 'tv' : 'movie';
+  const fallbackKind = sugIsShow ? 'movie' : 'tv';
+
+  let kindPath = primaryKind;
+  let det = null;
+  try {
+    const r = await fetch(`https://m.douban.com/rexxar/api/v2/${primaryKind}/${dbId}`, {
+      headers: mkHdr(primaryKind),
+      signal: AbortSignal.timeout(6_500),
+    });
+    if (r.ok) {
+      det = await r.json();
+    } else {
+      const r2 = await fetch(`https://m.douban.com/rexxar/api/v2/${fallbackKind}/${dbId}`, {
+        headers: mkHdr(fallbackKind),
+        signal: AbortSignal.timeout(6_500),
+      });
+      if (r2.ok) {
+        kindPath = fallbackKind;
+        det = await r2.json();
+      }
+    }
+  } catch {
+    return null;
+  }
+  if (!det || !det.title) return null;
+
+  const [intRes, revRes] = await Promise.allSettled([
+    fetch(
+      `https://m.douban.com/rexxar/api/v2/${kindPath}/${dbId}/interests?count=8&order_by=hot&status=done`,
+      { headers: mkHdr(kindPath), signal: AbortSignal.timeout(6_500) }
+    ).then((r) => (r.ok ? r.json() : {})),
+    fetch(
+      `https://m.douban.com/rexxar/api/v2/${kindPath}/${dbId}/reviews?count=4&order_by=hot`,
+      { headers: mkHdr(kindPath), signal: AbortSignal.timeout(6_500) }
+    ).then((r) => (r.ok ? r.json() : {})),
+  ]);
+
+  const interests = intRes.status === 'fulfilled' ? intRes.value?.interests || [] : [];
+  const reviews = revRes.status === 'fulfilled' ? revRes.value?.reviews || [] : [];
+
+  const hotComments = interests
+    .map((it) => ({
+      text: String(it.comment || '').replace(/\s+/g, ' ').trim(),
+      votes: Number(it.vote_count || 0),
+      stars: Number(it.rating?.value || 0),
+    }))
+    .filter((x) => x.text.length >= 12);
+
+  const longReviews = reviews
+    .map((rv) => ({
+      title: String(rv.title || '').trim(),
+      stars: Number(rv.rating?.value || 0),
+      abstract: String(rv.abstract || '').replace(/\s+/g, ' ').trim(),
+    }))
+    .filter((x) => x.abstract.length >= 25);
+
+  const directors = (det.directors || []).map((d) => d.name).filter(Boolean).slice(0, 2).join(' / ');
+  const actors = (det.actors || []).map((a) => a.name).filter(Boolean).slice(0, 8);
+  const runtimeLabel =
+    (det.durations || [])[0] ||
+    (det.episodes_count ? `共 ${det.episodes_count} 集` : '');
+  const poster = det.pic?.large || det.pic?.normal || det.cover_url || '';
+
+  return cacheSet(cacheKey, {
+    doubanId: dbId,
+    title: det.title || '',
+    originalTitle: det.original_title || '',
+    year: String(det.year || ''),
+    director: directors,
+    actors,
+    genres: (det.genres || []).join(' / '),
+    runtimeLabel,
+    ratingScore: det.rating?.value ? String(Number(det.rating.value).toFixed(1)) : '',
+    ratingCount: Number(det.rating?.count || 0),
+    intro: String(det.intro || '').trim(),
+    poster,
+    hotComments,
+    longReviews,
+  });
+}
+
+export async function fetchDoubanBookDeepDetail(doubanId = '') {
+  const id = String(doubanId || '').trim();
+  if (!id || !/^\d+$/.test(id)) return null;
+  const cacheKey = `douban-book-deep:${id}`;
+  const cached = cacheGet(cacheKey);
+  if (cached) return cached;
+  try {
+    const hdr = {
+      'User-Agent': 'Mozilla/5.0 (iPhone; CPU iPhone OS 17_5 like Mac OS X) AppleWebKit/605.1.15',
+      Referer: `https://m.douban.com/book/subject/${id}/`,
+      Accept: 'application/json',
+    };
+    const [detRes, intRes] = await Promise.allSettled([
+      fetch(`https://m.douban.com/rexxar/api/v2/book/${id}`, { headers: hdr, signal: AbortSignal.timeout(6_000) }).then((r) => (r.ok ? r.json() : null)),
+      fetch(`https://m.douban.com/rexxar/api/v2/book/${id}/interests?count=6&order_by=hot&status=done`, { headers: hdr, signal: AbortSignal.timeout(6_000) }).then((r) => (r.ok ? r.json() : {})),
+    ]);
+    const det = detRes.status === 'fulfilled' ? detRes.value : null;
+    if (!det?.title) return null;
+    const hotComments = (intRes.status === 'fulfilled' ? intRes.value?.interests || [] : [])
+      .map((it) => ({
+        text: String(it.comment || '').replace(/\s+/g, ' ').trim(),
+        votes: Number(it.vote_count || 0),
+        stars: Number(it.rating?.value || 0),
+      }))
+      .filter((x) => x.text.length >= 12);
+    return cacheSet(cacheKey, {
+      title: det.title,
+      author: (det.author || []).slice(0, 2).join(' / '),
+      intro: String(det.intro || '').trim(),
+      ratingScore: det.rating?.value ? String(Number(det.rating.value).toFixed(1)) : '',
+      poster: det.pic?.large || det.pic?.normal || '',
+      hotComments,
+    });
+  } catch {
+    return null;
+  }
+}
+
 export async function prepScreenWork(body = {}, cfg = {}) {
   const title = body.title || '未命名影视';
   const kind = body.traktKind === 'show' ? 'show' : 'movie';
-  let tmdbMeta = null;
+  const explicitDoubanId = body.source === 'douban' ? body.rawId : body.doubanId || '';
 
-  if (body.tmdbId && cfg.tmdbApiKey) {
-    tmdbMeta = await fetchTmdbLocalizedMeta(kind, body.tmdbId, cfg.tmdbApiKey);
-  } else if (cfg.tmdbApiKey) {
-    const { url, headers } = tmdbHeadersAndUrl(
-      '/search/multi',
-      { query: title, language: 'zh-CN' },
-      cfg.tmdbApiKey
-    );
-    try {
-      const r = await fetch(url, { headers, signal: AbortSignal.timeout(5_500) });
-      if (r.ok) {
-        const d = await r.json();
-        const hit = (d.results || []).find((x) => x.media_type === 'movie' || x.media_type === 'tv');
-        if (hit) {
-          tmdbMeta = await fetchTmdbLocalizedMeta(
-            hit.media_type === 'tv' ? 'show' : 'movie',
-            hit.id,
-            cfg.tmdbApiKey
-          );
+  // Run TMDB (if key present), Douban Rexxar deep detail (keyless, rich CN plot + hot reviews!), and Trakt comments in parallel
+  const [tmdbMeta, dbDeep] = await Promise.all([
+    (async () => {
+      if (body.tmdbId && cfg.tmdbApiKey) {
+        return fetchTmdbLocalizedMeta(kind, body.tmdbId, cfg.tmdbApiKey);
+      }
+      if (cfg.tmdbApiKey) {
+        const { url, headers } = tmdbHeadersAndUrl(
+          '/search/multi',
+          { query: title, language: 'zh-CN' },
+          cfg.tmdbApiKey
+        );
+        try {
+          const r = await fetch(url, { headers, signal: AbortSignal.timeout(5_500) });
+          if (r.ok) {
+            const d = await r.json();
+            const hit = (d.results || []).find((x) => x.media_type === 'movie' || x.media_type === 'tv');
+            if (hit) {
+              return fetchTmdbLocalizedMeta(
+                hit.media_type === 'tv' ? 'show' : 'movie',
+                hit.id,
+                cfg.tmdbApiKey
+              );
+            }
+          }
+        } catch {
+          // ignore
         }
       }
-    } catch {
-      // ignore
-    }
-  }
+      return null;
+    })(),
+    fetchDoubanScreenDeepDetail(title, explicitDoubanId, kind === 'show'),
+  ]);
 
-  // Pull Trakt high-liked reviews or Bangumi tags/summary for silent prep
   const publicGoodReviews = [];
   const publicCriticalReviews = [];
   const popularHighlights = [];
@@ -1858,11 +2013,41 @@ export async function prepScreenWork(body = {}, cfg = {}) {
     }
   }
 
-  // Search Bangumi subject and hydrate full Chinese details + characters
+  // Hydrate Douban Rexxar real hot short comments & long review plot anchors!
+  if (dbDeep) {
+    for (const c of (dbDeep.hotComments || []).slice(0, 6)) {
+      const tag = `${c.stars ? `${c.stars}★ ` : ''}${c.votes ? `${c.votes}赞` : '豆瓣热评'}`.trim();
+      if (popularHighlights.length < 5) {
+        popularHighlights.push({
+          text: c.text.slice(0, 180),
+          count: c.votes || 50,
+          chapter: `豆瓣热评 (${tag})`,
+        });
+      }
+      if ((c.stars > 0 && c.stars <= 3) || /(遗憾|可惜|套路|漏洞|生硬|注水|仓促|差强人意|不如)/.test(c.text)) {
+        if (publicCriticalReviews.length < 4) {
+          publicCriticalReviews.push(`[豆瓣 ${tag}] ${c.text.slice(0, 240)}`);
+        }
+      } else if (publicGoodReviews.length < 5) {
+        publicGoodReviews.push(`[豆瓣 ${tag}] ${c.text.slice(0, 240)}`);
+      }
+    }
+    for (const rv of (dbDeep.longReviews || []).slice(0, 3)) {
+      publicGoodReviews.push(`[豆瓣长评《${rv.title}》] ${rv.abstract.slice(0, 280)}`);
+    }
+  }
+
+  // Only query Bangumi if exact/verified title match (prevents cross-contaminating live-action movies with unrelated anime!)
   let bgmId = body.bgmId || '';
-  if (!bgmId) {
+  if (!bgmId && !dbDeep?.intro) {
     const bgmHits = await searchBangumiSubjects(title, [2, 6]);
-    if (bgmHits[0]?.id) bgmId = String(bgmHits[0].id);
+    const normTitle = String(title).replace(/[《》\s·:：-]/g, '').toLowerCase();
+    const matched = bgmHits.find((h) => {
+      const n1 = String(h.name_cn || '').replace(/[《》\s·:：-]/g, '').toLowerCase();
+      const n2 = String(h.name || '').replace(/[《》\s·:：-]/g, '').toLowerCase();
+      return (n1 && (n1 === normTitle || n1.includes(normTitle) || normTitle.includes(n1))) || (n2 && n2 === normTitle);
+    });
+    if (matched?.id) bgmId = String(matched.id);
   }
   const bgmFull = bgmId ? await fetchBangumiFullDetail(bgmId) : null;
 
@@ -1874,25 +2059,24 @@ export async function prepScreenWork(body = {}, cfg = {}) {
       chapter: bgmFull?.ratingScore ? `社区均分 ${bgmFull.ratingScore}` : '社区印象',
     });
   }
-  if (bgmFull?.characters?.length && !tmdbMeta?.cast?.length) {
+  const castList = tmdbMeta?.cast?.length
+    ? tmdbMeta.cast
+    : dbDeep?.actors?.length
+      ? dbDeep.actors
+      : bgmFull?.characters || [];
+  const directorStr = tmdbMeta?.director || dbDeep?.director || bgmFull?.director || body.creator || '';
+  if (castList.length) {
     popularHighlights.push({
-      text: `核心出场角色：${bgmFull.characters.join('、')}`,
-      count: 95,
-      chapter: '角色谱系',
-    });
-  }
-  if (tmdbMeta?.cast?.length) {
-    popularHighlights.push({
-      text: `核心主创与角色：${tmdbMeta.director ? `导演 ${tmdbMeta.director} | ` : ''}${tmdbMeta.cast.join('、')}`,
+      text: `核心主创与主演：${directorStr ? `导演 ${directorStr} | ` : ''}${castList.slice(0, 8).join('、')}`,
       count: 99,
       chapter: '演职员谱系',
     });
   }
 
-  const cover = tmdbMeta?.poster || body.cover || bgmFull?.poster || '';
+  const cover = tmdbMeta?.poster || dbDeep?.poster || body.cover || bgmFull?.poster || '';
   const backdrop = tmdbMeta?.backdrop || body.backdrop || cover;
-  const intro = tmdbMeta?.overview || body.intro || bgmFull?.summary || '';
-  const category = tmdbMeta?.genres || body.category || '影视';
+  const intro = dbDeep?.intro || tmdbMeta?.overview || body.intro || bgmFull?.summary || '';
+  const category = dbDeep?.genres || tmdbMeta?.genres || body.category || '影视';
   const genre = detectTriMediaCircuit('screen', { category, title, intro });
 
   const myThoughts = [];
@@ -1910,10 +2094,11 @@ export async function prepScreenWork(body = {}, cfg = {}) {
     info: {
       itemId: body.itemId,
       mediaType: 'screen',
-      title: tmdbMeta?.title || title,
-      creator: tmdbMeta?.director || bgmFull?.director || body.creator || '',
-      year: tmdbMeta?.year || bgmFull?.date?.slice(0, 4) || body.year || '',
-      runtimeLabel: tmdbMeta?.runtimeLabel || body.runtimeLabel || '',
+      title: dbDeep?.title || tmdbMeta?.title || title,
+      originalTitle: dbDeep?.originalTitle || tmdbMeta?.originalTitle || body.originalTitle || '',
+      creator: directorStr,
+      year: dbDeep?.year || tmdbMeta?.year || bgmFull?.date?.slice(0, 4) || body.year || '',
+      runtimeLabel: dbDeep?.runtimeLabel || tmdbMeta?.runtimeLabel || body.runtimeLabel || '',
       cover,
       proxyCover: proxyImg(cover),
       backdrop,
@@ -1922,19 +2107,22 @@ export async function prepScreenWork(body = {}, cfg = {}) {
       category,
       genre,
       genreLabel: CIRCUIT_LABELS[genre],
-      ratingPercent: tmdbMeta?.voteAverage
-        ? `TMDB ${tmdbMeta.voteAverage}`
-        : bgmFull?.ratingScore
-          ? `评分 ${bgmFull.ratingScore}`
-          : '',
+      ratingPercent: dbDeep?.ratingScore
+        ? `豆瓣 ${dbDeep.ratingScore}`
+        : tmdbMeta?.voteAverage
+          ? `TMDB ${tmdbMeta.voteAverage}`
+          : bgmFull?.ratingScore
+            ? `评分 ${bgmFull.ratingScore}`
+            : '',
       myRating: body.myRating || '',
+      doubanId: dbDeep?.doubanId || explicitDoubanId,
       tmdbId: body.tmdbId || '',
       imdbId: body.imdbId || '',
     },
     progress: {
       finishDate: body.finishedDate || new Date().toISOString().slice(0, 10),
     },
-    chapters: tmdbMeta?.cast?.length ? tmdbMeta.cast : bgmFull?.characters || [],
+    chapters: castList,
     popularHighlights,
     myHighlights: [],
     myThoughts,
